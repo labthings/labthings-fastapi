@@ -295,3 +295,26 @@ async def test_startup_order_mismatch(mocker, server_with_mock_thing):
     with pytest.RaisesGroup(RuntimeError):
         async with server.lifespan(mocker.Mock()):
             pass
+
+
+def test_server_serve_keyboardinterrupt(mocker):
+    """Check the server closes cleanly from the command line.
+
+    When run from the command line, `KeyboardInterrupt` is raised when the
+    server is shut down interactively with `Ctrl` + `C`.
+
+    This test checks the exception does not propagate.
+    """
+    server = lt.ThingServer.from_things({})
+    raised = False
+
+    def raise_keyboardinterrupt(*args):
+        nonlocal raised
+        raised = True
+        raise KeyboardInterrupt()
+
+    mocker.patch("uvicorn.Server.run", raise_keyboardinterrupt)
+
+    server.serve()
+
+    assert raised
