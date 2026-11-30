@@ -14,6 +14,7 @@ from typing import (
     AsyncGenerator,
     Optional,
 )
+from warnings import warn
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -33,8 +34,17 @@ class Frame:
     1 each time.
     """
 
-    frame: bytes
+    content: bytes
     """The frame as a `bytes` object, which is a JPEG image for an MJPEG stream."""
+
+    @property
+    def frame(self) -> bytes:
+        """The frame's data, as a bytes object. Deprecated in favour of ``content``."""
+        warn(
+            DeprecationWarning("The 'frame' property is deprecated. Use 'content'."),
+            stacklevel=2,
+        )
+        return self.content
 
     timestamp: datetime
     """The time the frame was captured.
@@ -51,7 +61,7 @@ class Frame:
         """
         return (
             f"Frame(index={self.index}, timestamp={self.timestamp}, "
-            f"frame=<{len(self.frame)} bytes>)"
+            f"content=<{len(self.content)} bytes>)"
         )
 
 
@@ -82,7 +92,7 @@ class MJPEGStreamResponse(StreamingResponse):
     """The media_type used to describe the endpoint in FastAPI."""
 
     def __init__(
-        self, gen: AsyncGenerator[bytes, None], status_code: int = 200
+        self, gen: AsyncGenerator[Frame, None], status_code: int = 200
     ) -> None:
         """Set up StreamingResponse that streams an MJPEG stream.
 
@@ -121,7 +131,7 @@ class MJPEGStreamResponse(StreamingResponse):
         """
         async for frame in self._frame_async_generator:
             yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
-            yield frame
+            yield frame.content
             yield b"\r\n"
 
 
@@ -210,17 +220,20 @@ class MJPEGStream:
     async def frame_async_generator(self) -> AsyncGenerator[bytes, None]:
         """Yield frames as bytes objects.
 
-        This generator will return frames from the MJPEG stream.
-
-        See `frames` for how this works. This function wraps that one, returning
-        only the `bytes` object rather than the full `Frame` dataclass which also
-        includes metadata.
+        This generator will yield frames from the MJPEG stream as `bytes` objects.
+        It is deprecated in favour of the `frames` generator, which yields `Frame`
+        objects: these include metadata, and contain the `bytes` object as
+        the field `Frame.content`.
 
         :yield: the frames in sequence, as a `bytes` object containing
             JPEG data.
         """
+        warn(
+            DeprecationWarning("'frame_async_generator' is deprecated. Use 'frames'."),
+            stacklevel=2,
+        )
         async for frame in self.frames():
-            yield frame.frame
+            yield frame.content
 
     async def grab_frame_with_metadata(self) -> Frame:
         """Wait for the next frame, and return it.
@@ -239,7 +252,7 @@ class MJPEGStream:
         :return: The next JPEG frame, as a `bytes` object.
         """
         payload = await self.grab_frame_with_metadata()
-        return payload.frame
+        return payload.content
 
     async def next_frame_size(self) -> int:
         """Wait for the next frame and return its size.
@@ -261,7 +274,7 @@ class MJPEGStream:
 
         :return: a streaming response in MJPEG format.
         """
-        return MJPEGStreamResponse(self.frame_async_generator())
+        return MJPEGStreamResponse(self.frames())
 
     def add_frame(self, frame: bytes, timestamp: Optional[datetime] = None) -> None:
         """Add a JPEG to the MJPEG stream.
@@ -285,7 +298,7 @@ class MJPEGStream:
             self.last_frame_i += 1
             frame_index = self.last_frame_i
         payload = Frame(
-            frame=frame,
+            content=frame,
             timestamp=timestamp if timestamp is not None else datetime.now(),
             index=frame_index,
         )

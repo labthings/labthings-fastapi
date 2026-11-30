@@ -107,9 +107,23 @@ def test_frame_repr(jpeg_bytes):
     # I can also just test the known repr:
     assert repr(frame) == (
         "Frame(index=1, timestamp=2005-07-14 12:30:00, "
-        f"frame=<{len(jpeg_bytes)} bytes>)"
+        f"content=<{len(jpeg_bytes)} bytes>)"
     )
     assert str(frame) == repr(frame)
+
+
+def test_frame_fields(jpeg_bytes):
+    """Check the data fields of Frame.
+
+    This checks all three data fields, and also checks that the
+    `frame` property mirrors `content` and raises a `DeprecationWarning`.
+    """
+    frame = Frame(jpeg_bytes, datetime(2005, 7, 14, 12, 30), 1)
+    assert frame.content == jpeg_bytes
+    assert frame.timestamp == datetime(2005, 7, 14, 12, 30)
+    assert frame.index == 1
+    with pytest.warns(DeprecationWarning, match="'content'"):
+        assert frame.frame == jpeg_bytes
 
 
 def test_grab_and_shutdown(server: lt.ThingServer, telly: Telly):
@@ -207,7 +221,7 @@ async def test_grab_frame_with_metadata(mjpeg_stream, jpeg_bytes):
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(mjpeg_stream.grab_frame_with_metadata)
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
-    assert handle.return_value.frame is jpeg_bytes
+    assert handle.return_value.content is jpeg_bytes
 
 
 async def test_next_frame_size(mjpeg_stream, jpeg_bytes):
@@ -244,7 +258,7 @@ async def test_frames(mjpeg_stream, jpeg_bytes, broker):
     assert len(frames) == 3
     for i, f in enumerate(frames):
         assert isinstance(f, Frame)
-        assert f.frame is jpeg_bytes
+        assert f.content is jpeg_bytes
         assert f.index == i
     # Emit another frame, to ensure it deletes the stream
     await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
@@ -255,10 +269,11 @@ async def test_frames(mjpeg_stream, jpeg_bytes, broker):
 async def grab_three_frames_from_old_generator(stream: MJPEGStream) -> list[bytes]:
     """Grab three frames from the old-style generator"""
     frames = []
-    async for frame in stream.frame_async_generator():
-        frames.append(frame)
-        if len(frames) >= 3:
-            break
+    with pytest.warns(DeprecationWarning, match="'frames'"):
+        async for frame in stream.frame_async_generator():
+            frames.append(frame)
+            if len(frames) >= 3:
+                break
     return frames
 
 
