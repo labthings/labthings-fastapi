@@ -102,6 +102,7 @@ async def test_unsubscribe_on_deletion():
     send_stream, receive_stream = anyio.create_memory_object_stream[Message]()
     await broker.subscribe("thing_name", "prop", send_stream)
     assert send_stream in broker._subscriptions["thing_name"]["prop"]
+    assert len(broker._subscriptions["thing_name"]["prop"]) == 1
 
     # delete the streams
     del send_stream
