@@ -70,14 +70,6 @@ class Telly(lt.Thing):
         self._streaming = False
 
 
-def assert_magic_bytes(frame: bytes) -> None:
-    """Check that a `bytes` object starts and ends with the JPEG markers."""
-    assert frame[0] == 0xFF
-    assert frame[1] == 0xD8
-    assert frame[-2] == 0xFF
-    assert frame[-1] == 0xD9
-
-
 @pytest.fixture
 def server():
     """Yield a ThingServer with the `Telly` thing."""
@@ -162,7 +154,7 @@ def test_grab_and_shutdown(server: lt.ThingServer, telly: Telly):
             # then wait for the coroutine to finish
             frame = future.result()
             # this should return a valid JPEG, which we can (sort of) check below
-            assert_magic_bytes(frame)
+            check_jpeg_bytes(frame)
 
         # Repeat the process for grabbing a frame to test `next_frame_size`
         future = telly._thing_server_interface.start_async_task_soon(
@@ -203,6 +195,7 @@ def mjpeg_stream(mocker, broker):
 
 @pytest.fixture
 def jpeg_bytes():
+    "Make a small, valid, pink JPEG image."
     return make_jpeg("#F0F")
 
 
@@ -218,15 +211,18 @@ async def test_grab_frame(mjpeg_stream, jpeg_bytes):
 async def test_grab_frame_with_metadata(mjpeg_stream, jpeg_bytes):
     """Test we can add a frame in a thread and grab it."""
     # Listen for the next frame (grab_frame) then add a frame.
+    timestamp = datetime.now()
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(mjpeg_stream.grab_frame_with_metadata)
-        await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+        await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes, timestamp)
     assert handle.return_value.content is jpeg_bytes
+    assert handle.return_value.index == 0
+    assert handle.return_value.timestamp == timestamp
 
 
 async def test_next_frame_size(mjpeg_stream, jpeg_bytes):
     """Test we can add a frame in a thread and grab its size."""
-    # Listen for the next frame (grab_frame) then add a frame.
+    # Listen for the next frame (next_frame_size) then add a frame.
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(mjpeg_stream.next_frame_size)
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
@@ -310,6 +306,7 @@ async def test_dropped_frames(mjpeg_stream, jpeg_bytes, broker, caplog):
     caplog.set_level(logging.DEBUG)
     caplog.clear()
     # The first message sits in the buffer, the second gets dropped
+    # (note that we create the streams with a buffer size of 1 above).
     await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
     await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
     print(caplog.records)
@@ -369,7 +366,7 @@ def test_mjpeg_stream_http(server: lt.ThingServer, telly: Telly):
         # Check each chunk is a JPEG
         stripped = chunk[len(SEPARATOR) :].strip(b"\r\n")
         assert len(stripped) > 10, "empty frame received"
-        assert_magic_bytes(stripped)
+        check_jpeg_bytes(stripped)
     assert telly.stream.last_frame_i == 2
 
 
