@@ -262,6 +262,43 @@ async def test_frames(mjpeg_stream, jpeg_bytes, broker):
     assert len(broker._subscriptions["thing"]["stream"]) == 0
 
 
+async def test_frames_with_junk(mjpeg_stream, jpeg_bytes, broker):
+    """Check we can get a few frames from the generator.
+
+    This test also makes sure we don't end up with dangling
+    streams that are no longer wanted.
+
+    In this test, we also send some messages that aren't frames - they
+    should be silently ignored.
+
+    Note that we need checkpoints after `broker.publish()` to permit a
+    context switch, otherwise the buffer will overflow.
+    """
+    async with anyio.create_task_group() as tg:
+        handle = tg.start_soon(grab_three_frames_with_generator, mjpeg_stream)
+        await broker.publish(Message("thing", "stream", "stream", None))
+        await anyio.lowlevel.checkpoint()
+        await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+        await broker.publish(Message("thing", "stream", "stream", None))
+        await anyio.lowlevel.checkpoint()
+        await broker.publish(Message("thing", "stream", "stream", None))
+        await anyio.lowlevel.checkpoint()
+        await broker.publish(Message("thing", "stream", "stream", None))
+        await anyio.lowlevel.checkpoint()
+        await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+        await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+    frames = handle.return_value
+    assert len(frames) == 3
+    for i, f in enumerate(frames):
+        assert isinstance(f, Frame)
+        assert f.content is jpeg_bytes
+        assert f.index == i
+    # Emit another frame, to ensure it deletes the stream
+    await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+    # Check there's no streams left connected
+    assert len(broker._subscriptions["thing"]["stream"]) == 0
+
+
 async def grab_three_frames_from_old_generator(stream: MJPEGStream) -> list[bytes]:
     """Grab three frames from the old-style generator"""
     frames = []
