@@ -133,7 +133,7 @@ class ThingSlot(
             in which things will be started: it's assumed the slot will not be
             accessed until all Things have started.
 
-            If `start_before` is set to `False` then LabThings
+            If `start_before` is set to `True` then LabThings
             will ensure the connected Thing(s) have ``__enter__`` called before it
             is called on this Thing, i.e. it's safe to use the slot during
             ``__enter__``\ .
@@ -528,7 +528,7 @@ def thing_slot(
         in which things will be started: it's assumed the slot will not be
         accessed until all Things have started.
 
-        If `start_before` is set to `False` then LabThings
+        If `start_before` is set to `True` then LabThings
         will ensure the connected Thing(s) have ``__enter__`` called before it
         is called on this Thing, i.e. it's safe to use the slot during
         ``__enter__``\ .

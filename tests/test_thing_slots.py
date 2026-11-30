@@ -534,7 +534,7 @@ def test_mapping_and_multiple():
 
 
 def test_start_before_default():
-    """Check that the default value of `start_before` is True."""
+    """Check that the default value of `start_before` is False."""
     slot = lt.thing_slot()
     assert slot.start_before is False
     slot = ThingSlot()
@@ -559,12 +559,12 @@ THING_CLASSES_AND_ORDERS = [
     # If there are no constraints, the order follows the dict
     ({"a": ThingThree, "b": ThingThree}, {("a", "b")}),
     ({"b": ThingThree, "a": ThingThree}, {("b", "a")}),
-    # A thing_slot that doesn't declare `start_before` can have any order
+    # A thing_slot that doesn't declare `start_before` does the same
     ({"a": ThingWithoutDependency, "b": ThingThree}, {("a", "b")}),
     ({"b": ThingThree, "a": ThingWithoutDependency}, {("b", "a")}),
     # If start_before==True, the list order can take only one value
     ({"a": ThingWithDependency, "b": ThingThree}, {("b", "a")}),
-    ({"b": ThingThree, "a": ThingWithoutDependency}, {("b", "a")}),
+    ({"b": ThingThree, "a": ThingWithDependency}, {("b", "a")}),
     # Try with swapped names, just in case something is sorting alphabetically
     ({"b": ThingWithDependency, "a": ThingThree}, {("a", "b")}),
     ({"a": ThingThree, "b": ThingWithDependency}, {("a", "b")}),
