@@ -332,7 +332,7 @@ class MJPEGStreamDescriptor(BaseDescriptor[Thing, MJPEGStream]):
 
         :param obj: the host `~lt.Thing`.
 
-        :return: an `.MJPEGStream`, or this descriptor.
+        :return: an `.MJPEGStream`.
         """
         try:
             return obj.__dict__[self.name]
