@@ -569,7 +569,7 @@ class ThingServer:
     def serve(self, host: str = "localhost", port: int = 5000, **kwargs: Any) -> None:
         r"""Run the server in `uvicorn`\ .
 
-        This method will run the server from Python, using `uvicorn.run`\ .
+        This method will run the server from Python, using `uvicorn.Server.run`\ .
         This is the most convenient way to run a LabThings server from Python, and
         is identical to what happens when it is run from the command line.
 

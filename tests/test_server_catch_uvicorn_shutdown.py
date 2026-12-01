@@ -16,10 +16,11 @@ async def test_serverwithshutdownhandler_shutdown_nocallback(mocker):
     app = FastAPI()
     server = ServerWithShutdownHandler(Config(app))
 
-    # By default there's no handler present: we should see no error,
-    # and Server.shutdown() should be called.
+    # By default there's no handler present
+    assert server.shutdown_callback is None
+    # We should see no error, and Server.shutdown() should be called.
     await server.shutdown([])
-    superclass_shutdown.assert_called_once_with(sockets=[])
+    superclass_shutdown.assert_awaited_once_with(sockets=[])
 
 
 async def test_serverwithshutdownhandler_shutdown_withcallback(mocker, caplog):
@@ -35,6 +36,8 @@ async def test_serverwithshutdownhandler_shutdown_withcallback(mocker, caplog):
         await server.shutdown([])
     # Check the calls are in the correct order (callback first)
     mocks.assert_has_calls([call.callback(), call.superclass_shutdown(sockets=[])])
+    mocks.callback.assert_awaited_once()
+    mocks.superclass_shutdown.assert_awaited_once_with(sockets=[])
     assert caplog.record_tuples == [
         (
             "labthings_fastapi.server._catch_uvicorn_shutdown",
@@ -62,6 +65,8 @@ async def test_serverwithshutdownhandler_shutdown_withcallback_err(mocker, caplo
     # Check the calls are in the correct order (callback first)
     # This makes sure the server shutdown routine ran as intended.
     mocks.assert_has_calls([call.callback(), call.superclass_shutdown(sockets=[])])
+    mocks.callback.assert_awaited_once()
+    mocks.superclass_shutdown.assert_awaited_once_with(sockets=[])
 
 
 if __name__ == "__main__":
@@ -70,8 +75,6 @@ if __name__ == "__main__":
     # `test_serverwithshutdownhandler_shutdown_withcallback_err` is
     # the right thing to run. However, it was important to check it
     # in situ at least once, and we may as well preserve that test.
-    from fastapi import FastAPI
-    from uvicorn import Config
 
     async def bad_shutdown():
         raise RuntimeError("Oh Dear :(")

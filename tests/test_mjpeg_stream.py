@@ -481,6 +481,12 @@ async def test_clean_shutdown_with_connected_stream(broken):
     )  # noqa: S607
     assert process.stderr is not None
     port: int | None = None
+    # The loop below will check each line of output from the subprocess.
+    # We'll check up to 10 lines, looking for the pattern that tells us it's
+    # started successfully on a given port.
+    # The choice of 10 lines, and a timeout of 2 seconds per line, is a bit
+    # arbitrary - but it means this test will fail if it's not started after
+    # a maximum of 20 seconds, which feels sensible to me.
     for _ in range(10):
         with anyio.fail_after(2):
             msg = await process.stderr.receive()
