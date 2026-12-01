@@ -126,8 +126,7 @@ def test_grab_and_shutdown(server: lt.ThingServer, telly: Telly):
     test suite faster and less reliant on `time.sleep`.
 
     We check that `grab_frame` and `next_frame_size` both work when the
-    camera emits frames, and also that they raise an error if they're called
-    once the camera has stopped.
+    camera emits frames.
 
     We verify that the stream can be stopped, though we don't shut down any
     long-running listeners, because limitations in TestClient mean this
@@ -154,7 +153,7 @@ def test_grab_and_shutdown(server: lt.ThingServer, telly: Telly):
             # then wait for the coroutine to finish
             frame = future.result()
             # this should return a valid JPEG, which we can (sort of) check below
-            check_jpeg_bytes(frame)
+            assert check_jpeg_bytes(frame)
 
         # Repeat the process for grabbing a frame to test `next_frame_size`
         future = telly._thing_server_interface.start_async_task_soon(
@@ -359,6 +358,28 @@ async def test_dropped_frames(mjpeg_stream, jpeg_bytes, broker, caplog):
     assert 'b"' not in msg
 
 
+async def test_add_frame(mjpeg_stream, jpeg_bytes, broker):
+    """Check that frames are validated when we add them to the stream."""
+    send, recv = anyio.create_memory_object_stream[Message](1)
+    await broker.subscribe("thing", "stream", send)
+
+    # Add a valid frame - this should all work fine.
+    timestamp = datetime.now()
+    await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes, timestamp)
+    # Verify the frame resulted in a message
+    message = await recv.receive()
+    assert message.thing == "thing"
+    assert message.affordance == "stream"
+    assert message.message_type == "stream"
+    assert message.payload.index == 0
+    assert message.payload.content is jpeg_bytes
+    assert message.payload.timestamp == timestamp
+
+    # Add a frame that's not a valid JPEG - should raise an error.
+    with pytest.raises(ValueError, match="Invalid JPEG"):
+        await to_thread.run_sync(mjpeg_stream.add_frame, b"invalidbytes")
+
+
 SEPARATOR = b"--frame\r\nContent-Type: image/jpeg"
 
 
@@ -403,8 +424,17 @@ def test_mjpeg_stream_http(server: lt.ThingServer, telly: Telly):
         # Check each chunk is a JPEG
         stripped = chunk[len(SEPARATOR) :].strip(b"\r\n")
         assert len(stripped) > 10, "empty frame received"
-        check_jpeg_bytes(stripped)
+        assert check_jpeg_bytes(stripped)
     assert telly.stream.last_frame_i == 2
+
+
+def test_viewer_page(server):
+    """Test the little HTML viewer page that's included for convenience."""
+    with server.test_client() as client:
+        with client.stream("GET", "/telly/stream/viewer") as response:
+            response.raise_for_status()
+            response.read()
+            assert "<img src='/telly/stream'>" in response.text
 
 
 if __name__ == "__main__":
