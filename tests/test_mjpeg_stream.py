@@ -5,7 +5,6 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
 from subprocess import PIPE  # noqa: S404  All subprocess commands are static strings
 from unittest import mock
 
@@ -103,14 +102,13 @@ def test_check_jpeg_bytes(jpeg_bytes):
 
 def test_frame_repr(jpeg_bytes):
     """Make sure Frame objects don't print JPEG data."""
-    frame = Frame(jpeg_bytes, datetime(2005, 7, 14, 12, 30), 1)
+    frame = Frame(jpeg_bytes, 437895043, 1)
     # I'll be explicit here: I want to make sure there's no dump
     # of the bytes.
     assert 'b"' not in repr(frame)
     # I can also just test the known repr:
     assert repr(frame) == (
-        "Frame(index=1, timestamp=2005-07-14 12:30:00, "
-        f"content=<{len(jpeg_bytes)} bytes>)"
+        f"Frame(index=1, timestamp=437895043, content=<{len(jpeg_bytes)} bytes>)"
     )
     assert str(frame) == repr(frame)
 
@@ -121,9 +119,9 @@ def test_frame_fields(jpeg_bytes):
     This checks all three data fields, and also checks that the
     `frame` property mirrors `content` and raises a `DeprecationWarning`.
     """
-    frame = Frame(jpeg_bytes, datetime(2005, 7, 14, 12, 30), 1)
+    frame = Frame(jpeg_bytes, 673788563746545, 1)
     assert frame.content == jpeg_bytes
-    assert frame.timestamp == datetime(2005, 7, 14, 12, 30)
+    assert frame.timestamp == 673788563746545
     assert frame.index == 1
     with pytest.warns(DeprecationWarning, match="'content'"):
         assert frame.frame == jpeg_bytes
@@ -221,7 +219,7 @@ async def test_grab_frame(mjpeg_stream, jpeg_bytes):
 async def test_grab_frame_with_metadata(mjpeg_stream, jpeg_bytes):
     """Test we can add a frame in a thread and grab it."""
     # Listen for the next frame (grab_frame_with_metadata) then add a frame.
-    timestamp = datetime.now()
+    timestamp = time.monotonic_ns()
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(mjpeg_stream.grab_frame_with_metadata)
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes, timestamp)
@@ -376,7 +374,7 @@ async def test_add_frame(mjpeg_stream, jpeg_bytes, broker):
     await broker.subscribe("thing", "stream", send)
 
     # Add a valid frame - this should all work fine.
-    timestamp = datetime.now()
+    timestamp = time.monotonic()
     await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes, timestamp)
     # Verify the frame resulted in a message
     message = await recv.receive()
@@ -386,6 +384,22 @@ async def test_add_frame(mjpeg_stream, jpeg_bytes, broker):
     assert message.payload.index == 0
     assert message.payload.content is jpeg_bytes
     assert message.payload.timestamp == timestamp
+
+    # Add a valid frame without a timestamp.
+    await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
+    # Verify the frame resulted in a message
+    message = await recv.receive()
+    assert message.thing == "thing"
+    assert message.affordance == "stream"
+    assert message.message_type == "stream"
+    assert message.payload.index == 1
+    assert message.payload.content is jpeg_bytes
+    # We don't know the exact time the second frame was added, but it
+    # should be an integer, and shouldn't be before the first one.
+    # On Windows, the resolution may be worse than 1ns, hence allowing
+    # equality.
+    assert isinstance(message.payload.timestamp, int)
+    assert message.payload.timestamp >= timestamp
 
     # Add a frame that's not a valid JPEG - should raise an error.
     with pytest.raises(ValueError, match="Invalid JPEG"):

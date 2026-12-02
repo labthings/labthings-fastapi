@@ -7,8 +7,8 @@ MJPEG stream. See `.MJPEGStreamDescriptor`.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
-from datetime import datetime
 from typing import (
     Any,
     AsyncGenerator,
@@ -46,10 +46,14 @@ class Frame:
         )
         return self.content
 
-    timestamp: datetime
+    timestamp: int
     """The time the frame was captured.
-    If the capture time is unknown then the timestamp is
-    the time that the frame was added to the ringbuffer."""
+
+    This is a value of `time.monotonic_ns()` and so it should only be used for
+    relative comparisons.
+
+    See `MJPEGStream.add_frame` for default behaviour if a timestamp is not specified.
+    """
 
     index: int
     """The index of the frame within the stream."""
@@ -276,7 +280,7 @@ class MJPEGStream:
         """
         return MJPEGStreamResponse(self.frames())
 
-    def add_frame(self, frame: bytes, timestamp: Optional[datetime] = None) -> None:
+    def add_frame(self, frame: bytes, timestamp: Optional[int] = None) -> None:
         """Add a JPEG to the MJPEG stream.
 
         This function adds a frame to the stream. It may be called from
@@ -287,7 +291,9 @@ class MJPEGStream:
         :param frame: The frame to add
         :param timestamp: The time the frame was captured. If not supplied,
             the timestamp falls back to the time the frame  was added to the
-            ringbuffer.
+            ringbuffer. ``timestamp`` should be the result of a call to
+            `time.monotonic_ns`: it should use the monotonic clock in
+            units of nanoseconds.
 
         :raise ValueError: if the supplied frame does not start with the JPEG
             start bytes and end with the end bytes.
@@ -299,7 +305,7 @@ class MJPEGStream:
             frame_index = self.last_frame_i
         payload = Frame(
             content=frame,
-            timestamp=timestamp if timestamp is not None else datetime.now(),
+            timestamp=timestamp if timestamp is not None else time.monotonic_ns(),
             index=frame_index,
         )
         self._thing._thing_server_interface.publish(
