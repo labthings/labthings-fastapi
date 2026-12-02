@@ -2,6 +2,7 @@
 
 from unittest.mock import call
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from uvicorn import Config
@@ -47,26 +48,62 @@ async def test_serverwithshutdownhandler_shutdown_withcallback(mocker, caplog):
     ]
 
 
-async def test_serverwithshutdownhandler_shutdown_withcallback_err(mocker, caplog):
+async def fail():
+    """Raise an exception to test error handling."""
+    raise RuntimeError("Callback failed.")
+
+
+async def take_too_long():
+    """Await a long sleep so we time out."""
+    await anyio.sleep(10)
+
+
+async def fail_baseexception():
+    """Raise a BaseException that's not handled nicely."""
+    raise BaseException("Base exception raised.")
+
+
+@pytest.mark.parametrize(
+    ("callback", "err", "match"),
+    [
+        (fail, RuntimeError, "Shutdown callback failed with an error."),
+        (take_too_long, TimeoutError, "Shutdown callback timed out."),
+        (fail_baseexception, BaseException, None),
+    ],
+)
+async def test_serverwithshutdownhandler_shutdown_withcallback_err(
+    mocker, caplog, callback, err, match
+):
     """Check that an exception in the callback still runs the superclass function."""
     mocks = mocker.AsyncMock()
     mocker.patch("uvicorn.Server.shutdown", mocks.superclass_shutdown)
     app = FastAPI()
     server = ServerWithShutdownHandler(Config(app))
-
-    async def fail():
-        raise RuntimeError("Callback failed.")
-
-    # If a handler is present, it should be called as well.
+    # We get both shutdown functions from the same mock, so we can check they
+    # are called in the right order. Our callback function is added as a side
+    # effect of the mock, so that we can check the order of the calls.
     server.shutdown_callback = mocks.callback
-    mocks.callback.side_effect = fail
-    with pytest.raises(RuntimeError, match="Callback failed."):
-        await server.shutdown([])
+    server.shutdown_callback_timeout = 0.001
+    mocks.callback.side_effect = callback
+    with caplog.at_level("ERROR"):
+        with pytest.raises(err, match=match):
+            await server.shutdown([])
     # Check the calls are in the correct order (callback first)
     # This makes sure the server shutdown routine ran as intended.
     mocks.assert_has_calls([call.callback(), call.superclass_shutdown(sockets=[])])
     mocks.callback.assert_awaited_once()
     mocks.superclass_shutdown.assert_awaited_once_with(sockets=[])
+    if match is not None:
+        # a BaseException will not be caught and logged, though it will
+        # still call `shutdown` on the superclass.
+        # Anything else should show up in the logs.
+        # We ought to have an error-level record in the log
+        # The code below checks that the intended error message is logged,
+        # and that a traceback is included.
+        assert len(caplog.records) == 1
+        assert match in caplog.messages
+        assert err.__name__ in caplog.text  # the traceback is in caplog.text
+        assert callback.__name__ in caplog.text
 
 
 if __name__ == "__main__":
