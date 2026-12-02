@@ -209,7 +209,7 @@ async def test_grab_frame(mjpeg_stream, jpeg_bytes):
 
 async def test_grab_frame_with_metadata(mjpeg_stream, jpeg_bytes):
     """Test we can add a frame in a thread and grab it."""
-    # Listen for the next frame (grab_frame) then add a frame.
+    # Listen for the next frame (grab_frame_with_metadata) then add a frame.
     timestamp = datetime.now()
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(mjpeg_stream.grab_frame_with_metadata)
@@ -273,16 +273,17 @@ async def test_frames_with_junk(mjpeg_stream, jpeg_bytes, broker):
     Note that we need checkpoints after `broker.publish()` to permit a
     context switch, otherwise the buffer will overflow.
     """
+    junk_message = Message("thing", "stream", "stream", None)
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(grab_three_frames_with_generator, mjpeg_stream)
-        await broker.publish(Message("thing", "stream", "stream", None))
+        await broker.publish(junk_message)
         await anyio.lowlevel.checkpoint()
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
-        await broker.publish(Message("thing", "stream", "stream", None))
+        await broker.publish(junk_message)
         await anyio.lowlevel.checkpoint()
-        await broker.publish(Message("thing", "stream", "stream", None))
+        await broker.publish(junk_message)
         await anyio.lowlevel.checkpoint()
-        await broker.publish(Message("thing", "stream", "stream", None))
+        await broker.publish(junk_message)
         await anyio.lowlevel.checkpoint()
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
         await to_thread.run_sync(mjpeg_stream.add_frame, jpeg_bytes)
