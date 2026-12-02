@@ -506,7 +506,7 @@ async def test_clean_shutdown_with_connected_stream(broken):
             # Each JPEG results in 3 parts - separator, frame, and newline.
             # the first one should be a separator (we'll error if it's not)
             assert (await anext(aiter)).startswith(SEPARATOR)
-            assert_magic_bytes((await anext(aiter)))
+            assert check_jpeg_bytes((await anext(aiter)))
             assert (await anext(aiter)) == b"\r\n"
         # Tell the server to stop while the stream is still open
         process.terminate()
