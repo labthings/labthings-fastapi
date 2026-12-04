@@ -1,6 +1,7 @@
 """Tests for code generation."""
 
 import ast
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -12,12 +13,14 @@ from labthings_fastapi.code_generation import (
     RUFF_BINARY,
     DataSchemaConverter,
     _action_definition,
+    _affordance_docstring,
     _class,
     _constant,
     _function,
     _import_from,
     _name,
     assert_legal_name,
+    generate_client_class,
     snake_to_camel_case,
     title_to_camel_case,
     title_to_snake_case,
@@ -26,7 +29,14 @@ from labthings_fastapi.code_generation import (
 from labthings_fastapi.exceptions import IllegalNameError
 from labthings_fastapi.testing import create_thing_without_server
 from labthings_fastapi.thing_description import type_to_dataschema
-from labthings_fastapi.thing_description._model import ActionAffordance, DataSchema
+from labthings_fastapi.thing_description._model import (
+    ActionAffordance,
+    DataSchema,
+    InteractionAffordance,
+)
+from tests.test_code_generation.example_things.thing_with_no_description import (
+    ThingWithNoDescription,
+)
 
 from .example_things.thing_with_simple_types import SimpleTypeThing
 
@@ -281,6 +291,24 @@ def test_dataschemaconverter_input_model_to_arguments_errors():
     assert args is NO_ARGUMENTS
 
 
+@pytest.mark.parametrize(
+    ("title", "description", "expected"),
+    [
+        (None, None, None),
+        ("Title", None, "Title"),
+        (None, "Description", "Description"),
+        ("Title", "Description", "Title\n\nDescription"),
+        ("Title", "Title\n\nDescription", "Title\n\nDescription"),
+    ],
+)
+def test_affordance_docstring(title, description, expected):
+    """Check the various possible combinations of title and description."""
+    affordance = InteractionAffordance.model_construct(
+        description=description, title=title, forms=[]
+    )
+    assert _affordance_docstring(affordance) == expected
+
+
 def test_action_definition_missinginputoutput(mocker):
     """Test odd ActionAffordances with no input/output.
 
@@ -326,3 +354,93 @@ def test_write_client_module():
         with open(examples / cmp_fname) as f:
             expected = f.readlines()
         assert written == expected
+
+
+def test_write_client_module_filename():
+    """Test the behaviour without a filename or with a bad one.
+
+    This uses a trivial Thing without a description. That keeps
+    the files we write tiny.
+    """
+    assert RUFF_BINARY is not None
+    thing = create_thing_without_server(ThingWithNoDescription)
+    td = thing.thing_description()
+    cmp_fname = "thing_with_no_description_client.py"
+    here = Path(__file__).parent
+    with open(here / "example_things" / cmp_fname) as f:
+        expected = f.readlines()
+
+    # Check it's named properly if we only give a folder
+    with TemporaryDirectory() as tempdir:
+        output = Path(tempdir) / "thingwithnodescriptionclient.py"
+        clsname, dest = write_client_module(td, tempdir, use_ruff=True)
+        assert clsname == "ThingWithNoDescriptionClient"
+        assert dest == output
+        with open(output) as f:
+            written = f.readlines()
+        assert written == expected
+
+    # We should get an error if the filename is bad
+    with pytest.raises(ValueError, match="must be a Python file"):
+        write_client_module(td, "client.matlab")
+
+
+def test_write_client_module_noruff(mocker):
+    """Check behaviour when ruff is missing."""
+    mocker.patch("labthings_fastapi.code_generation.RUFF_BINARY", None)
+
+    thing = create_thing_without_server(ThingWithNoDescription)
+    td = thing.thing_description()
+
+    # Write the file several times to a tempdir
+    with TemporaryDirectory() as tempdir:
+        output = Path(tempdir) / "thingwithnodescription.py"
+
+        # If ruff is requested and missing, we get a warning
+        with pytest.warns(match="Can't locate `ruff`"):
+            clsname, dest = write_client_module(td, output, use_ruff=True)
+        assert clsname == "ThingWithNoDescriptionClient"
+        assert dest == output
+        with open(output) as f:
+            writtenfirst = f.readlines()
+
+        # That's default behaviour, and happens even if use_ruff is missing
+        with pytest.warns(match="Can't locate `ruff`"):
+            clsname, dest = write_client_module(td, output)
+        assert clsname == "ThingWithNoDescriptionClient"
+        assert dest == output
+        with open(output) as f:
+            written = f.readlines()
+        assert written == writtenfirst
+
+        # If we request not to use ruff, there's no warning.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # raise an error for any warning
+            clsname, dest = write_client_module(td, output, use_ruff=False)
+        assert clsname == "ThingWithNoDescriptionClient"
+        assert dest == output
+        with open(output) as f:
+            written = f.readlines()
+        assert written == writtenfirst
+
+
+def test_generate_client_class_loaderror(mocker):
+    """Simulate errors loading the generated code.
+
+    Note that generate_client_class is tested in `test_thing_client.py`.
+    """
+    thing = create_thing_without_server(ThingWithNoDescription)
+    td = thing.thing_description()
+
+    mocker.patch("labthings_fastapi.code_generation.module_from_spec")
+    obj = mocker.patch("labthings_fastapi.code_generation.spec_from_file_location")
+    obj.return_value = None
+
+    with pytest.raises(RuntimeError, match="Couldn't generate a spec to load"):
+        generate_client_class(td)
+
+    obj.return_value = mocker.Mock()
+    obj.return_value.loader = None
+
+    with pytest.raises(RuntimeError, match="Spec.loader was None"):
+        generate_client_class(td)

@@ -493,9 +493,10 @@ def _affordance_docstring(affordance: InteractionAffordance) -> str | None:
     :return: a docstring or `None`\ .
     """
     if affordance.description and affordance.title:
-        if not affordance.description.startswith(affordance.title):
-            # If there's a title and description, combine them.
-            return f"{affordance.title}\n\n{affordance.description}"
+        if affordance.description.startswith(affordance.title):
+            return affordance.description
+        # If there's a title and description, combine them.
+        return f"{affordance.title}\n\n{affordance.description}"
     return affordance.title or affordance.description
 
 
