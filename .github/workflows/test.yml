@@ -57,6 +57,9 @@ jobs:
       - name: Test with pytest
         run: pytest --cov="src" --cov-report="xml" --cov-report="lcov" --cov-report="json"
 
+      - name: Run lifecycle tests (real server and signals)
+        run: pytest -m lifecycle
+
       - name: Upload code coverage
         uses: actions/upload-artifact@v7
         with:

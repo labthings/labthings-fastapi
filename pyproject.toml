@@ -70,7 +70,9 @@ artifacts = ["src/*.json", "src/*.jinja"]
 [tool.pytest.ini_options]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "lifecycle: runs a real server in a subprocess and sends it signals (skipped by default, run with '-m lifecycle')",
 ]
+addopts = "-m 'not lifecycle'"
 filterwarnings = [
     # This deliberately doesn't filter by class, because doing so confuses
     # coverage - it results in labthings_fastapi being imported before
