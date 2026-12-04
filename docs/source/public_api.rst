@@ -144,7 +144,7 @@ This page summarises the parts of the LabThings API that should be most frequent
 
 .. py:decorator:: computed_property
 
-   Decorate a method as a computed property. See :ref:`computed_properties` for more details.
+   Decorate a method as a computed property. Computed properties are functional properties that only depend on other observable properties. This means they can be recalculated automatically, so they are able to be observed (unlike regular functional properties). See :ref:`computed_properties` for more details.
 
 
 .. py:function:: setting(getter: Callable[[Owner], Value]) -> FunctionalSetting[Owner, Value]

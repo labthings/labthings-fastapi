@@ -144,8 +144,8 @@ def recompute(obj: lt.Thing, name: str) -> tuple[Any, set[str]]:
     over a for loop in the `ComputedProperty` function, which isn't needed
     here.
 
-    :prop obj: the Thing we're working with.
-    :prop name: the name of the property.
+    :param obj: the Thing we're working with.
+    :param name: the name of the property.
     :return: the value of the property, and a set of the names of its
         dependencies.
     """
@@ -268,7 +268,8 @@ async def test_notifications_selected(server, aclient):
     assert message.message_type == "property"
     assert message.payload == 42
 
-    # Setting `quantity2` should not trigger an update.
+    # Setting `quantity2` should not trigger an update
+    # because the selector is `q1`.
     await run_sync(thing.properties["quantity2"].set, 1)
     await anyio.sleep(0.05)
     with pytest.raises(anyio.WouldBlock):
@@ -301,6 +302,7 @@ async def test_notifications_selected(server, aclient):
     assert message.payload == 3
 
     # Setting `quantity` should not trigger an update any more.
+    # because the selector is `q2`.
     await run_sync(thing.properties["quantity"].set, 1)
     await anyio.sleep(0.05)
     with pytest.raises(anyio.WouldBlock):
@@ -344,8 +346,9 @@ async def test_start_watching_computed_properties(mocker):
     thing = create_thing_without_server(MyThing)
     tg = mocker.AsyncMock()
     await start_watching_computed_properties(thing, tg)
+    # There are two computed properties in MyThing
     assert tg.start.call_count == 2
-    assert await tg.start.has_awaits(
+    tg.start.assert_has_awaits(
         [
             mocker.call(
                 thing.properties["double"].get_descriptor()._watch_for_changes, thing

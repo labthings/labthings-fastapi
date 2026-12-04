@@ -120,7 +120,7 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
         constraints: Mapping[str, Any] | None = None,
         use_global_lock: Literal[False] | None = None,
     ) -> None:
-        """Set up a FunctionalProperty.
+        """Set up a ComputedProperty.
 
         Create a descriptor for a property that uses a getter function.
 
