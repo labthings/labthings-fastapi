@@ -95,6 +95,14 @@ documenting individual API functions.
 
 We also may want figures in this section.-->
 
+## The Web of things approach
+
+A truly interoperable, flexible framework for coordinating the access and control of many laboratory devices cannot depend on a single supplier, programming language, toolkit etc. However, it does require an authoritative specification and ontology to facilitate that flexibility without sacrificing interoperability. In recent years, standards have emerged around the general "internet of things", though unsurprisingly none focused on complex laboratory hardware systems. Nevertheless, the development of a new bespoke standard is inefficient, and duplictes existing efforts in the field and further fragments a field already challenged by fragmentation. ([I would love to cite https://xkcd.com/927/ here but I don't know if that would fly...])
+
+The W3C "Web of Things" standard, adopted by LabThings, addresses these concerns, by laying out a clear, _extensible_ system allowing networks of "things" to communicate and coordinate under a comon semantic ontology. The standard dictates how device capabilities are represented over HTTP via semantic type annotations, providing bridges to other ecosystems, and allowing developers to focus only on the unique capabilities of their specific device.
+
+Interoperability within LabThings and the broader WoT ecosystem intentionally does not depend on our code; rather our code provides a framework to simplify adoption, but compatibility depends only on compliance to the W3C Web of Things standard.
+
 # Research impact statement
 
 `labthings-fastapi` is the underlying framework for version 3 of the OpenFlexure Microscope software. The OpenFlexure Microscope is an open-source, automated microscope designed to be manufactured using accessible fabrication techniques [@collins2020]. Earlier work on the OpenFlexure software demonstrated the use of Web of Things concepts to simplify interactions between microscope hardware, server software, and user-facing applications [@collins2021]. `labthings-fastapi` continues this approach using a redesigned implementation based on FastAPI and Pydantic.
