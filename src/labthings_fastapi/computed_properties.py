@@ -216,58 +216,63 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
         # is closed by the message broker when it's shut down even if there
         # are no other subscriptions.
         await broker.subscribe(obj.name, "#dummy", send)
-        # Save the send stream so _request_recomputation can trigger updates
-        self._send_streams[obj] = send
-        # This set will be filled with the dependencies each time we recompute.
-        dependencies: set[str] = set()
 
-        def add_dependency(name: str) -> None:
-            """Add a dependency to the ``dependencies`` set and subscribe.
+        try:
+            # Save the send stream so _request_recomputation can trigger updates
+            self._send_streams[obj] = send
+            # This set will be filled with the dependencies each time we recompute.
+            dependencies: set[str] = set()
 
-            Note: this is called from the worker thread that is used to
-            recompute the property, hence the need for `anyio.from_thread.run_sync`.
+            def add_dependency(name: str) -> None:
+                """Add a dependency to the ``dependencies`` set and subscribe.
 
-            It's important that we subscribe as-we-go otherwise it's possible to
-            miss changes to dependencies if they occur during recomputation.
+                Note: this is called from the worker thread that is used to
+                recompute the property, hence the need for `anyio.from_thread.run_sync`.
 
-            The dependencies set should be cleared before each recomputation.
+                It's important that we subscribe as-we-go otherwise it's possible to
+                miss changes to dependencies if they occur during recomputation.
 
-            :param name: the name of the property to subscribe to.
-            """
-            from_thread.run(broker.subscribe, obj.name, name, send)
-            dependencies.add(name)
+                The dependencies set should be cleared before each recomputation.
 
-        # This adds a side-effect to attribute access: it will subscribe to
-        # the attribute and add the attribute's name to `dependencies`.
-        obj_access_wrapper = access_wrapper(obj, add_dependency)
+                :param name: the name of the property to subscribe to.
+                """
+                from_thread.run(broker.subscribe, obj.name, name, send)
+                dependencies.add(name)
 
-        # Add a message to the stream, so we initialise everything immediately
-        # in the `async for` loop.
-        initial_message = Message(obj.name, self.name, "property", RECOMPUTE)
-        await send.send(initial_message)
+            # This adds a side-effect to attribute access: it will subscribe to
+            # the attribute and add the attribute's name to `dependencies`.
+            obj_access_wrapper = access_wrapper(obj, add_dependency)
 
-        # Whenever a dependency changes, we'll recompute and publish an update.
-        # Each time we update the value, we also check the dependencies in case
-        # they change.
-        async for message in recv:
-            # We need to keep track of dependencies, so we can unsubscribe from
-            # those we no longer need.
-            old_dependencies = dependencies.copy()
-            dependencies.clear()
-            # The next line recomputes the value, subscribes to dependencies, and
-            # puts the new dependencies into the `dependencies` set.
-            value = await to_thread.run_sync(self._fget, obj_access_wrapper)
-            self._latest_values[obj] = value
-            # Unsubscribe from any dependencies no longer needed
-            for affordance in old_dependencies.difference(dependencies):
-                await broker.unsubscribe(obj.name, affordance, send)
-            if message is initial_message:
-                # At this point, we've calculated our dependencies and started
-                # listening, so we signal that everything's started OK.
-                # We don't send an initial update, hence the `continue`.
-                task_status.started()
-                continue
-            await broker.publish(Message(obj.name, self.name, "property", value))
+            # Add a message to the stream, so we initialise everything immediately
+            # in the `async for` loop.
+            initial_message = Message(obj.name, self.name, "property", RECOMPUTE)
+            await send.send(initial_message)
+
+            # Whenever a dependency changes, we'll recompute and publish an update.
+            # Each time we update the value, we also check the dependencies in case
+            # they change.
+            async for message in recv:
+                # Unsubscribe from dependencies.
+                # We'll add dependencies back in as we access values. This will not
+                # cause us to miss updates, because we resubscribe **before** we access
+                # the property value.
+                for affordance in dependencies:
+                    await broker.unsubscribe(obj.name, affordance, send)
+                dependencies.clear()
+                # The next line recomputes the value, subscribes to dependencies, and
+                # puts the new dependencies into the `dependencies` set.
+                value = await to_thread.run_sync(self._fget, obj_access_wrapper)
+                self._latest_values[obj] = value
+                if message is initial_message:
+                    # At this point, we've calculated our dependencies and started
+                    # listening, so we signal that everything's started OK.
+                    # We don't send an initial update, hence the `continue`.
+                    task_status.started()
+                    continue
+                await broker.publish(Message(obj.name, self.name, "property", value))
+        finally:
+            self._send_streams.pop(obj, None)
+            self._latest_values.pop(obj, None)
 
 
 def computed_property(fget: Callable[[Owner], Value]) -> ComputedProperty[Owner, Value]:

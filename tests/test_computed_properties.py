@@ -1,5 +1,6 @@
 """Test computed properties in isolation."""
 
+from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 import anyio
@@ -27,6 +28,11 @@ class MyThing(lt.Thing):
     @computed_property
     def double(self) -> int:
         return 2 * self.quantity
+
+    @computed_property
+    def quadruple(self) -> int:
+        """This depends on another computed property."""
+        return 2 * self.double
 
     @computed_property
     def selected(self) -> int:
@@ -70,15 +76,22 @@ def server():
     return server
 
 
-@pytest.fixture
-async def aclient(server):
-    """Create an asynchronous test client."""
+@asynccontextmanager
+async def async_test_client(server):
+    """An async analogue of Starlette's TestClient."""
     transport = ASGITransport(app=server.app)
     async with server.lifespan(server.app):
         async with AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as aclient:
             yield aclient
+
+
+@pytest.fixture
+async def aclient(server):
+    """Create an asynchronous test client."""
+    async with async_test_client(server) as aclient:
+        yield aclient
 
 
 def test_access_wrapper():
@@ -127,12 +140,20 @@ def test_running_without_event_loop():
 
     thing.quantity = 1
     assert thing.double == 2
+    assert thing.quadruple == 4
 
     assert thing.selected == 1
 
     thing.selector = "q2"
     thing.quantity2 = 10
     assert thing.selected == 10
+
+    # Check the properties used by the event loop are empty
+    for name in ["double", "quadruple", "selected"]:
+        prop = thing.properties[name].get_descriptor()
+        assert isinstance(prop, ComputedProperty)
+        assert len(prop._latest_values) == 0
+        assert len(prop._send_streams) == 0
 
 
 def recompute(obj: lt.Thing, name: str) -> tuple[Any, set[str]]:
@@ -164,6 +185,7 @@ def test_dependencies():
 
     thing.quantity = 1
     assert recompute(thing, "double") == (2, {"quantity"})
+    assert recompute(thing, "quadruple") == (4, {"double"})
     thing.selector = "q1"
     assert recompute(thing, "selected") == (1, {"selector", "quantity"})
 
@@ -179,24 +201,27 @@ def test_unobservable():
         recompute(thing, "broken")
 
 
-async def test_notifications_double(server, aclient):
+@pytest.mark.parametrize(("name", "mult"), [("double", 2), ("quadruple", 4)])
+async def test_notifications_double(server, aclient, name, mult):
     """Check that we get a notification if a dependent property changes.
 
     This test also verifies that the cached value is being updated.
     """
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
-    prop = thing.properties["double"].get_descriptor()
+    prop = thing.properties[name].get_descriptor()
     assert isinstance(prop, ComputedProperty)
 
     # This test uses `aclient` so the computed property should already have
     # been initialised, meaning the cache should be active
-    assert thing.double == 0  # the default value
+    assert thing.quantity == 0  # the default value
+    assert getattr(thing, name) == 0
+    assert thing.properties[name].get() == 0
     assert prop._latest_values[thing] == 0  # check cache explicitly
 
-    # Subscribe to updates from "double"
+    # Subscribe to updates
     send, recv = anyio.create_memory_object_stream[Message](max_buffer_size=1)
-    await server.message_broker.subscribe("thing", "double", send)
+    await server.message_broker.subscribe("thing", name, send)
 
     # Listen for updates and set `quantity` to trigger one
     # Note that we need a task group because we must start
@@ -207,22 +232,23 @@ async def test_notifications_double(server, aclient):
     async with anyio.create_task_group() as tg:
         handle = tg.start_soon(recv.receive)
         await run_sync(thing.properties["quantity"].set, 42)
-        expected_value = 84
+        expected_value = 42 * mult
     message = handle.return_value
 
     # Check the message described the update properly
-    assert message.affordance == "double"
+    assert message.affordance == name
     assert message.thing == "thing"
     assert message.message_type == "property"
     assert message.payload == expected_value
 
     # Check the computed property now has the right value
-    assert thing.double == expected_value
+    assert getattr(thing, name) == expected_value
+    assert thing.properties[name].get() == expected_value
     # Explicitly check that the cache is up to date
     assert prop._latest_values[thing] == expected_value
 
 
-async def test_notifications_publish(server, aclient, mocker):
+async def test_notifications_publish(server, aclient):
     """Check that publishing a computed property recomputes it."""
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
@@ -310,6 +336,34 @@ async def test_notifications_selected(server, aclient):
         recv.receive_nowait()
 
 
+async def test_computedproperty_watch_for_changes_lifecycle(server):
+    """Test things get set up and shut down correctly."""
+    thing = server.things["thing"]
+    assert isinstance(thing, MyThing)
+    prop = MyThing.double
+    assert isinstance(prop, ComputedProperty)
+
+    # Before starting the event loop, there's no watching for changes, so
+    # _send_streams isn't set
+    assert len(prop._send_streams) == 0
+    assert len(prop._latest_values) == 0
+
+    # We can use the properties, but there is no cache
+    thing.quantity = 21
+    assert thing.double == 42
+    assert len(prop._send_streams) == 0
+    assert len(prop._latest_values) == 0
+
+    # If we start the server/event loop, that changes:
+    async with async_test_client(server):
+        assert prop._send_streams[thing] is not None
+        assert prop._latest_values[thing] == 42
+
+    # Those properties should be reset when the event loop stops
+    assert len(prop._send_streams) == 0
+    assert len(prop._latest_values) == 0
+
+
 def test_recursion_noloop():
     """Two computed properties that depend on each other form an infinite loop.
 
@@ -346,12 +400,15 @@ async def test_start_watching_computed_properties(mocker):
     thing = create_thing_without_server(MyThing)
     tg = mocker.AsyncMock()
     await start_watching_computed_properties(thing, tg)
-    # There are two computed properties in MyThing
-    assert tg.start.call_count == 2
+    # There are 3 computed properties in MyThing
+    assert tg.start.call_count == 3
     tg.start.assert_has_awaits(
         [
             mocker.call(
                 thing.properties["double"].get_descriptor()._watch_for_changes, thing
+            ),
+            mocker.call(
+                thing.properties["quadruple"].get_descriptor()._watch_for_changes, thing
             ),
             mocker.call(
                 thing.properties["selected"].get_descriptor()._watch_for_changes, thing
