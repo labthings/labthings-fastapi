@@ -59,7 +59,11 @@ Laboratory automation software addresses the connection between experimental pro
 
 The framework adopts concepts and vocabulary from the W3C Web of Things model [@wot-td]. Individual units of hardware or software are represented as Things, hardware state can be exposed through properties, and operations can be represented as actions. `labthings-fastapi` generates a Thing Description for each `Thing` alongside the OpenAPI description of its HTTP interface. The current implementation supports properties and actions but does not yet implement WoT events. The resulting OpenAPI and Thing Description documents provide complementary descriptions of the HTTP API and the higher-level capabilities of the instrument.
 
-Hardware also imposes lifecycle and concurrency requirements that differ from many conventional web applications. `labthings-fastapi` creates each `Thing` once during the lifetime of a server and provides mechanisms for its start-up and shutdown. Actions invoked over HTTP and property access are run in threads, allowing `Thing` implementations to use synchronous Python code rather than requiring hardware-control code to be asynchronous. HTTP request handling uses an asynchronous event loop, separating concurrency in the web interface from the programming model presented to hardware developers.
+Hardware also imposes lifecycle and concurrency requirements that differ from many conventional web applications. `labthings-fastapi` creates each `Thing` once during the lifetime of a server and provides mechanisms for its start-up and shutdown. Actions invoked over HTTP and property access are run in threads, allowing `Thing` implementations to use synchronous Python code rather than requiring hardware-control code to be asynchronous. Many hardware-control libraries and vendor SDKs provide only blocking, synchronous APIs. Calling these from an asynchronous request handler would stall an event loop while a long operation is running. By isolating these blocking calls in threads, simple concurrency is made available without forcing a time-consuming, and often impractical, migration to `async`/`await` through every layer of the instrument code.
+
+HTTP request handling uses an asynchronous event loop, separating concurrency in the web interface from the programming model presented to hardware developers.
+
+Because actions and writes happen in their own threads, and a Thing may be accessed by multiple clients simultaneously, hardware access needs be carefully coordinated. Device access and state changes can be guarded using standard threading locks, and a server can additionally enable the global lock. Although often associated with short-term, transient access to resources, here these locks will be held for the full duration of an action or property write. This allows longer-running operations such as a scan or acquisition to retain exclusive control of the instrument until they complete. To prevent deadlocks when calling other actions within an action, the global lock is re-entrant. Where flexibility is required beyond the global lock, an action or property may opt-out of the global lock allowing developers to implement their own finer-grained concurrency as needed.
 
 This design reflects the characteristics of laboratory hardware, where device-control libraries are commonly synchronous and frequently interact with resources that must not be instantiated repeatedly. Executing Thing code within threads allows existing hardware-control software to be reused without requiring developers to adopt asynchronous programming techniques. At the same time, the asynchronous HTTP layer ensures that user interfaces and other clients remain responsive while long-running instrument operations are in progress. It's also possible to opt in to a global lock, allowing only one action to run on the server at any given time, which trades simplicity against flexibility.
 
@@ -72,7 +76,7 @@ A LabThings server typically hosts multiple `Thing`s, which may communicate thro
 <!-- TODO (Richard/Joel/Julian): Expand the design rationale rather than the
 API documentation. In particular:
 1. Explain why Thing code executes in threads rather than directly in the
-   asynchronous event loop. -- I think you've done that (RWB)
+   asynchronous event loop. -- I think you've done that (RWB) (JTC: It explained what that lets you do, but not so much why it would be an advantage.)
 2. Explain the locking model and why it is useful for physical hardware.
 3. Explain the design of long-running Actions, including invocation tracking,
    polling and cancellation where appropriate. -- this should be in the docs. 
@@ -90,6 +94,14 @@ the final text should concentrate on WHY these choices were made rather than
 documenting individual API functions.
 
 We also may want figures in this section.-->
+
+## The Web of things approach
+
+A truly interoperable, flexible framework for coordinating the access and control of many laboratory devices cannot depend on a single supplier, programming language, toolkit etc. However, it does require an authoritative specification and ontology to facilitate that flexibility without sacrificing interoperability. In recent years, standards have emerged around the general "internet of things", though unsurprisingly none focused on complex laboratory hardware systems. Nevertheless, the development of a new bespoke standard is inefficient, and duplictes existing efforts in the field and further fragments a field already challenged by fragmentation. ([I would love to cite https://xkcd.com/927/ here but I don't know if that would fly...])
+
+The W3C "Web of Things" standard, adopted by LabThings, addresses these concerns, by laying out a clear, _extensible_ system allowing networks of "things" to communicate and coordinate under a comon semantic ontology. The standard dictates how device capabilities are represented over HTTP via semantic type annotations, providing bridges to other ecosystems, and allowing developers to focus only on the unique capabilities of their specific device.
+
+Interoperability within LabThings and the broader WoT ecosystem intentionally does not depend on our code; rather our code provides a framework to simplify adoption, but compatibility depends only on compliance to the W3C Web of Things standard.
 
 # Research impact statement
 
