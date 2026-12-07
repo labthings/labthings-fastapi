@@ -60,6 +60,11 @@ class ThingToTest(lt.Thing):
         return self.int_prop
 
     @lt.action
+    def echo(self, msg: str = "Hello World!") -> str:
+        """Return the supplied string, or the default if not supplied."""
+        return msg
+
+    @lt.action
     def throw_value_error(self) -> None:
         """Throw a value error."""
         raise ValueError("This never works!")
@@ -246,6 +251,24 @@ def test_call_action_with_args_and_return(thing_client_and_thing):
     assert new_value == 6
     assert thing_client.int_prop == 6
     assert thing.int_prop == 6
+
+
+def test_call_action_with_optional_arg(thing_client, mocker):
+    """Check that the client behaves correctly with optional arguments."""
+    for msg in ["ping", "Pong"]:
+        # The supplied argument is echoed back
+        assert thing_client.echo(msg=msg) == msg
+
+    # The default value gets used if it's missing
+    # Note that we should not be sending any value, which we'll check
+    # by spying on `invoke_action` and `httpx2.Client.post`
+    invoke_spy = mocker.spy(thing_client, "invoke_action")
+    post_spy = mocker.spy(thing_client.client, "post")
+    assert thing_client.echo() == "Hello World!"
+    # An ellipsis is passed to `invoke_action` to signify a missing arg
+    invoke_spy.assert_called_once_with(path="echo", msg=...)
+    # This should result in no arguments being sent to the server
+    post_spy.assert_called_once_with(url="/api/v1/test_thing/echo", json={})
 
 
 def test_call_action_wrong_arg(mocker, thing_client):
