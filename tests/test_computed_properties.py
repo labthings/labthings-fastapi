@@ -222,7 +222,7 @@ async def test_notifications_double(server, aclient):
     assert prop._latest_values[thing] == expected_value
 
 
-async def test_notifications_publish(server, aclient):
+async def test_notifications_publish(server, aclient, mocker):
     """Check that publishing a computed property recomputes it."""
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
@@ -231,19 +231,19 @@ async def test_notifications_publish(server, aclient):
     send, recv = anyio.create_memory_object_stream[Message](max_buffer_size=2)
     await server.message_broker.subscribe("thing", "double", send)
 
-    for _ in range(3):
+    for i in range(3):
+        # Do a sneaky update
+        thing.__dict__["quantity"] = i + 19
+        assert recv.statistics().current_buffer_used == 0  # No messages sent
         # Publish its value explicitly
         await run_sync(thing.properties["double"].publish)
         message = await recv.receive()
-        # Note: we do this 3 times to make sure the messages weren't somehow
-        # buffered in the stream from start-up: 3 is bigger than the buffer
-        # size.
 
-    # Check the message described the update properly
-    assert message.affordance == "double"
-    assert message.thing == "thing"
-    assert message.message_type == "property"
-    assert message.payload == 0
+        # Check the message described the update properly
+        assert message.affordance == "double"
+        assert message.thing == "thing"
+        assert message.message_type == "property"
+        assert message.payload == 2 * (i + 19)
 
 
 async def test_notifications_selected(server, aclient):
