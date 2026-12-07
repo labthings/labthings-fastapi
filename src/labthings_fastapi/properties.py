@@ -549,7 +549,7 @@ class BaseProperty(FieldTypedBaseDescriptor[Owner, Value], Generic[Owner, Value]
 
         On functional and data properties, it is equivalent to the above.
         On computed properties (which are cached by default), it will first
-        trigger recomputation - see the overridden method there.
+        trigger recomputation - see the overridden method `ComputedProperty.publish`.
 
         :param obj: the Thing on which we are publishing the property.
         :return: the current value of the property.
