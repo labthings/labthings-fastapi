@@ -132,10 +132,7 @@ def test_access_wrapper():
 
 
 def test_running_without_event_loop():
-    """The computed properties should work as expected without an event loop.
-
-    The property is recomputed each time it's accessed.
-    """
+    """The computed properties should work as expected without an event loop."""
     thing = create_thing_without_server(MyThing)
 
     thing.quantity = 1
@@ -152,8 +149,44 @@ def test_running_without_event_loop():
     for name in ["double", "quadruple", "selected"]:
         prop = thing.properties[name].get_descriptor()
         assert isinstance(prop, ComputedProperty)
-        assert len(prop._latest_values) == 0
         assert len(prop._send_streams) == 0
+
+
+async def test_running_with_event_loop(server, aclient):
+    """Check that a computed property behaves as expected from Thing code.
+
+    This checks the behaviour of a ComputedProperty when called from synchronous
+    code, with an event loop running. It repeats the previous test, in the
+    context of a server (i.e. with the event loop).
+
+    Note that we use `quadruple` as one computed property depending on
+    another is likely a worst case scenario for recomputation.
+    """
+    thing = server.things["thing"]
+    assert isinstance(thing, MyThing)
+
+    send, recv = anyio.create_memory_object_stream[Message](max_buffer_size=100)
+    for name in ["quantity", "double", "quadruple"]:
+        await server.message_broker.subscribe("thing", name, send)
+
+    def set_and_read():
+        assert thing.quantity == 0
+        assert thing.quadruple == 0
+        thing.quantity = 5
+        quadruple = thing.quadruple
+        return quadruple
+
+    assert await run_sync(set_and_read) == 20
+    # Computed properties don't update immediately
+    assert recv.statistics().current_buffer_used < 3
+    # We should see all three update eventually
+    with anyio.fail_after(1):
+        for name, value in [("quantity", 5), ("double", 10), ("quadruple", 20)]:
+            message = await recv.receive()
+            assert message.thing == "thing"
+            assert message.affordance == name
+            assert message.payload == value
+            assert message.message_type == "property"
 
 
 def recompute(obj: lt.Thing, name: str) -> tuple[Any, set[str]]:
@@ -203,10 +236,7 @@ def test_unobservable():
 
 @pytest.mark.parametrize(("name", "mult"), [("double", 2), ("quadruple", 4)])
 async def test_notifications_double(server, aclient, name, mult):
-    """Check that we get a notification if a dependent property changes.
-
-    This test also verifies that the cached value is being updated.
-    """
+    """Check that we get a notification if a dependent property changes."""
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
     prop = thing.properties[name].get_descriptor()
@@ -217,7 +247,6 @@ async def test_notifications_double(server, aclient, name, mult):
     assert thing.quantity == 0  # the default value
     assert getattr(thing, name) == 0
     assert thing.properties[name].get() == 0
-    assert prop._latest_values[thing] == 0  # check cache explicitly
 
     # Subscribe to updates
     send, recv = anyio.create_memory_object_stream[Message](max_buffer_size=1)
@@ -244,8 +273,6 @@ async def test_notifications_double(server, aclient, name, mult):
     # Check the computed property now has the right value
     assert getattr(thing, name) == expected_value
     assert thing.properties[name].get() == expected_value
-    # Explicitly check that the cache is up to date
-    assert prop._latest_values[thing] == expected_value
 
 
 async def test_notifications_publish(server, aclient):
@@ -346,22 +373,18 @@ async def test_computedproperty_watch_for_changes_lifecycle(server):
     # Before starting the event loop, there's no watching for changes, so
     # _send_streams isn't set
     assert len(prop._send_streams) == 0
-    assert len(prop._latest_values) == 0
 
     # We can use the properties, but there is no cache
     thing.quantity = 21
     assert thing.double == 42
     assert len(prop._send_streams) == 0
-    assert len(prop._latest_values) == 0
 
     # If we start the server/event loop, that changes:
     async with async_test_client(server):
         assert prop._send_streams[thing] is not None
-        assert prop._latest_values[thing] == 42
 
     # Those properties should be reset when the event loop stops
     assert len(prop._send_streams) == 0
-    assert len(prop._latest_values) == 0
 
 
 def test_recursion_noloop():

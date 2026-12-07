@@ -141,7 +141,6 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
         self._send_streams = WeakKeyDictionary[
             "Thing", MemoryObjectSendStream[Message]
         ]()
-        self._latest_values = WeakKeyDictionary["Thing", Value]()
 
     observable: bool = True
 
@@ -149,21 +148,6 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
     def is_computed(self) -> bool:
         """Whether the property is a computed property."""
         return True
-
-    def instance_get(self, obj: Owner) -> Value:
-        """Get the value of this computed property.
-
-        This will use the latest value that was cached. It will fall back to
-        computing it directly if a cached value is not available.
-
-        :param obj: the object on which this property is being accessed.
-        :return: the value of the property.
-        """
-        try:
-            value = self._latest_values[obj]
-            return value
-        except KeyError:
-            return self.fget(obj)
 
     async def _request_recomputation(self, obj: Owner) -> Value:
         """Trigger a recomputation of the property and return the new value.
@@ -262,7 +246,6 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                 # The next line recomputes the value, subscribes to dependencies, and
                 # puts the new dependencies into the `dependencies` set.
                 value = await to_thread.run_sync(self._fget, obj_access_wrapper)
-                self._latest_values[obj] = value
                 if message is initial_message:
                     # At this point, we've calculated our dependencies and started
                     # listening, so we signal that everything's started OK.
@@ -272,7 +255,6 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                 await broker.publish(Message(obj.name, self.name, "property", value))
         finally:
             self._send_streams.pop(obj, None)
-            self._latest_values.pop(obj, None)
 
 
 def computed_property(fget: Callable[[Owner], Value]) -> ComputedProperty[Owner, Value]:
