@@ -235,6 +235,21 @@ def _function(
         )
 
 
+def _call(
+    name: ast.Name,
+    args: list[ast.expr] | None = None,
+    keywords: list[ast.keyword] | None = None,
+) -> ast.Call:
+    """Represent a function call.
+
+    :param name: the name of the function.
+    :param args: the arguments of the function.
+    :param keywords: the keyword arguments of the function.
+    :return: an `ast.Call` object.
+    """
+    return ast.Call(name, args or [], keywords or [])
+
+
 def _import_from(module: str, names: list[str]) -> ast.ImportFrom:
     r"""Import names from a module.
 
@@ -496,7 +511,9 @@ class DataSchemaConverter:
         arg_names = required_names + arg_names
         for pname, property in model.properties.items():
             kwargs.append(ast.arg(pname, self.convert(property)))
-            kwdefaults.append(None if pname in required_names else _constant(...))
+            kwdefaults.append(
+                None if pname in required_names else _call(_name("_optional"))
+            )
         return ast.arguments(
             kwonlyargs=kwargs,
             kw_defaults=kwdefaults,

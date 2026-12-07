@@ -2,7 +2,7 @@
 
 from typing import Any, Union
 
-from labthings_fastapi.client import ThingClient, client_property
+from labthings_fastapi.client import ThingClient, _optional, client_property
 
 
 class SimpleTypeThingClient(ThingClient):
@@ -34,12 +34,12 @@ class SimpleTypeThingClient(ThingClient):
         """Do something that has no input or output."""
         return self.invoke_action("no_args_no_return", **kwargs)
 
-    def no_type_hints(self, /, *, a: Any, b: Any = ..., **kwargs: Any) -> Any:
+    def no_type_hints(self, /, *, a: Any, b: Any = _optional(), **kwargs: Any) -> Any:
         """Everything should be typed Any."""
         return self.invoke_action("no_type_hints", a=a, b=b, **kwargs)
 
     def with_args_return_int(
-        self, /, *, a: int, b: Union[str, None] = ..., **kwargs: Any
+        self, /, *, a: int, b: Union[str, None] = _optional(), **kwargs: Any
     ) -> int:
         """This action has arguments and a return type."""
         return self.invoke_action("with_args_return_int", a=a, b=b, **kwargs)
