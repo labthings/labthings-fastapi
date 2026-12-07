@@ -161,6 +161,10 @@ async def test_running_with_event_loop(server, aclient):
 
     Note that we use `quadruple` as one computed property depending on
     another is likely a worst case scenario for recomputation.
+
+    `test_notifications_publish` explicitly checks that accessing a
+    computed property doesn't trigger a recomputation, so that's
+    not tested here.
     """
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
@@ -276,7 +280,11 @@ async def test_notifications_double(server, aclient, name, mult):
 
 
 async def test_notifications_publish(server, aclient):
-    """Check that publishing a computed property recomputes it."""
+    """Check that publishing a computed property recomputes it.
+
+    This also checks that accessing a computed property does not
+    publish messages.
+    """
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
 
@@ -287,8 +295,13 @@ async def test_notifications_publish(server, aclient):
     for i in range(3):
         # Do a sneaky update
         thing.__dict__["quantity"] = i + 19
+        expected = 2 * (i + 19)
+        # Note: accessing a computed property will recompute it, but won't
+        # trigger any notifications. Those will happen only when a recomputation
+        # is triggered in the event loop.
+        assert thing.double == expected  # This should get a fresh value
         assert recv.statistics().current_buffer_used == 0  # No messages sent
-        # Publish its value explicitly
+        # Publish its value explicitly by triggering a recompute.
         await run_sync(thing.properties["double"].publish)
         message = await recv.receive()
 
