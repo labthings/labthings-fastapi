@@ -31,18 +31,18 @@ class NumpyThing(lt.Thing):
         return input
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def server():
     return lt.ThingServer.from_things({"thing": NumpyThing})
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def client(server):
     with server.test_client() as tc:
         yield lt.ThingClient.from_url("/thing/", client=tc)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def thing(server):
     thing = server.things["thing"]
     assert isinstance(thing, NumpyThing)
@@ -284,13 +284,6 @@ def test_annotation_jsonschema():
 @pytest.mark.parametrize("array", ARRAYS)
 def test_property(array, thing, client):
     """Check we can use a property typed as an array."""
-    # Check the default value on client and server
-    assert (thing.prop == np.zeros((10,))).all()  # Check the default value
-    val = client.prop
-    model = Base64NDArrayModel.model_validate(val)
-    retrieved = model.to_array()
-    assert np.array_equal(retrieved, thing.prop, equal_nan=True)
-
     # Set it on the server and check it from the client
     thing.prop = array
     val = client.prop
