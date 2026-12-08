@@ -6,7 +6,7 @@ agent-detector==2.0.0
     # via fastapi-cloud-cli
 alabaster==1.0.0
     # via sphinx
-annotated-doc==0.0.6
+annotated-doc==0.0.7
     # via
     #   fastapi
     #   typer
@@ -23,7 +23,7 @@ apeye==1.4.1
     # via sphinx-toolbox
 apeye-core==1.1.5
     # via apeye
-astroid==4.3.4
+astroid==4.4.1
     # via sphinx-autoapi
 attrs==26.1.0
     # via
@@ -32,7 +32,7 @@ attrs==26.1.0
     #   sphobjinv
 autodocsumm==0.2.15
     # via sphinx-toolbox
-babel==2.18.0
+babel==2.19.0
     # via sphinx
 beautifulsoup4==4.15.0
     # via sphinx-toolbox
@@ -42,7 +42,7 @@ cachecontrol==0.15.0
     # via
     #   pip-audit
     #   sphinx-toolbox
-certifi==2026.10.23
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
@@ -50,7 +50,7 @@ certifi==2026.10.23
     #   sentry-sdk
     #   sphinx-prompt
     #   sphobjinv
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
@@ -59,9 +59,9 @@ click==8.5.1
     #   uvicorn
 codespell==2.4.3
     # via labthings-fastapi
-coverage==7.17.3
+coverage==7.18.0
     # via pytest-cov
-cyclonedx-python-lib==11.12.0
+cyclonedx-python-lib==11.14.0
     # via pip-audit
 defusedxml==0.7.1
     # via py-serializable
@@ -96,11 +96,11 @@ fastapi==0.135.4
     # via labthings-fastapi
 fastapi-cli==0.0.34
     # via fastapi
-fastapi-cloud-cli==0.28.0
+fastapi-cloud-cli==0.29.0
     # via fastapi-cli
 fastar==0.12.0
     # via fastapi-cloud-cli
-filelock==4.2.11
+filelock==4.3.3
     # via
     #   cachecontrol
     #   sphinx-toolbox
@@ -126,17 +126,17 @@ html5lib==1.1
     # via sphinx-toolbox
 httpcore==1.0.9
     # via httpx
-httpcore2==2.16.2
+httpcore2==2.18.1
     # via httpx2
 httptools==0.9.0
     # via uvicorn
-httpx==0.28.1
+httpx==0.29.0
     # via
     #   fastapi
     #   fastapi-cloud-cli
-httpx2==2.16.2
+httpx2==2.18.1
     # via labthings-fastapi
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   apeye-core
@@ -168,7 +168,7 @@ jsonschema==4.26.0
     #   sphobjinv
 jsonschema-specifications==2025.9.1
     # via jsonschema
-librt==0.16.0
+librt==0.17.0
     # via mypy
 license-expression==30.4.4
     # via cyclonedx-python-lib
@@ -192,7 +192,9 @@ msgpack==1.2.4
 mypy==1.20.2
     # via labthings-fastapi
 mypy-extensions==1.2.0
-    # via mypy
+    # via
+    #   librt
+    #   mypy
 myst-parser==4.0.1
     # via labthings-fastapi
 natsort==8.4.0
@@ -201,7 +203,7 @@ numpy==2.4.6
     # via labthings-fastapi
 packageurl-python==0.17.6
     # via cyclonedx-python-lib
-packaging==26.3
+packaging==26.4
     # via
     #   pip-audit
     #   pip-requirements-parser
@@ -219,7 +221,7 @@ pip-audit==2.10.1
     # via labthings-fastapi
 pip-requirements-parser==32.0.1
     # via pip-audit
-platformdirs==4.14.5
+platformdirs==4.14.9
     # via
     #   apeye
     #   pip-audit
@@ -231,7 +233,7 @@ py-serializable==2.2.0
     # via cyclonedx-python-lib
 pycodestyle==2.15.0
     # via flake8
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   fastapi
     #   fastapi-cloud-cli
@@ -239,11 +241,11 @@ pydantic==2.14.3
     #   pydantic-extra-types
     #   pydantic-settings
     #   typer
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pydantic-extra-types==2.11.1
     # via fastapi
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
     # via fastapi
 pydoclint==0.12.0
     # via labthings-fastapi
@@ -274,7 +276,7 @@ python-dotenv==1.2.4
     #   uvicorn
 python-multipart==0.0.34
     # via fastapi
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via
     #   fastapi
     #   myst-parser
@@ -318,19 +320,19 @@ rpds-py==2026.9.1
     #   referencing
 ruamel-yaml==0.19.1
     # via sphinx-toolbox
-ruff==0.17.5
+ruff==0.17.6
     # via labthings-fastapi
-sentry-sdk==2.75.0
+sentry-sdk==3.0.2
     # via fastapi-cloud-cli
 shellingham==1.5.4
     # via typer
 six==1.17.0
     # via html5lib
-snowballstemmer==3.1.1
+snowballstemmer==3.2.1
     # via sphinx
 sortedcontainers==2.4.0
     # via cyclonedx-python-lib
-soupsieve==4.1.1
+soupsieve==4.1.4
     # via beautifulsoup4
 sphinx==8.2.3
     # via
@@ -357,7 +359,7 @@ sphinx-rtd-theme==3.1.0
     # via labthings-fastapi
 sphinx-tabs==3.5.0
     # via sphinx-toolbox
-sphinx-toolbox==4.3.1
+sphinx-toolbox==4.4.0
     # via labthings-fastapi
 sphinxcontrib-applehelp==2.0.0
     # via sphinx
@@ -391,7 +393,7 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-typer==0.29.1
+typer==0.29.3
     # via
     #   fastapi-cli
     #   fastapi-cloud-cli
@@ -426,7 +428,7 @@ urllib3==2.8.0
     #   requests
     #   sentry-sdk
     #   sphinx-prompt
-uvicorn==0.54.0
+uvicorn==0.56.0
     # via
     #   fastapi
     #   fastapi-cli
