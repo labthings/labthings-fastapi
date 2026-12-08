@@ -162,11 +162,6 @@ class ThingServerInterface:
         return self._get_server().message_broker
 
     @property
-    def message_broker(self) -> MessageBroker:
-        """The message broker associated with the current server."""
-        return self._get_server().message_broker
-
-    @property
     def settings_folder(self) -> str:
         """The path to a folder where persistent files may be saved."""
         server = self._get_server()
