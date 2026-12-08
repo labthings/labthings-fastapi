@@ -7,13 +7,47 @@ removed once the old types are retired.
 
 import base64
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, TypeAlias
 
 import numpy as np
 import pytest
 from pydantic import RootModel, ValidationError
 
+import labthings_fastapi as lt
 from labthings_fastapi.types.numpy import Base64NDArrayModel, NDArrayAnnotation
+
+NDArray: TypeAlias = Annotated[np.ndarray, NDArrayAnnotation]
+
+
+class NumpyThing(lt.Thing):
+    """A Thing with arrays used in properties and actions.
+
+    This is tested in `test_property` and `test_action`"""
+
+    prop: NDArray = lt.property(default_factory=lambda: np.zeros((10,)))
+
+    @lt.action
+    def echo(self, input: NDArray) -> NDArray:
+        return input
+
+
+@pytest.fixture
+def server():
+    return lt.ThingServer.from_things({"thing": NumpyThing})
+
+
+@pytest.fixture
+def client(server):
+    with server.test_client() as tc:
+        yield lt.ThingClient.from_url("/thing/", client=tc)
+
+
+@pytest.fixture
+def thing(server):
+    thing = server.things["thing"]
+    assert isinstance(thing, NumpyThing)
+    return thing
+
 
 ARRAYS = (
     [  # Unsigned integer types
@@ -245,3 +279,42 @@ def test_annotation_jsonschema():
     assert schema["properties"]["data"]["format"] == "base64"
     for v in schema["properties"].values():
         assert len(v["description"]) > 0, "All properties should have a description."
+
+
+@pytest.mark.parametrize("array", ARRAYS)
+def test_property(array, thing, client):
+    """Check we can use a property typed as an array."""
+    # Check the default value on client and server
+    assert (thing.prop == np.zeros((10,))).all()  # Check the default value
+    val = client.prop
+    model = Base64NDArrayModel.model_validate(val)
+    retrieved = model.to_array()
+    assert np.array_equal(retrieved, thing.prop, equal_nan=True)
+
+    # Set it on the server and check it from the client
+    thing.prop = array
+    val = client.prop
+    model = Base64NDArrayModel.model_validate(val)
+    retrieved = model.to_array()
+    assert np.array_equal(retrieved, array, equal_nan=True)
+
+    # Reset the server
+    thing.prop = np.zeros((10,))
+
+    # Set it on the client and check the server
+    client.prop = Base64NDArrayModel.from_array(array).model_dump(mode="json")
+    assert np.array_equal(array, thing.prop, equal_nan=True)
+
+
+@pytest.mark.parametrize("array", ARRAYS)
+def test_action(array, thing, client):
+    """Check we can use arrays as input/output."""
+    # Use the model to construct something that will validate as an array
+    input = Base64NDArrayModel.from_array(array).model_dump(mode="json")
+    # Send it to the server - we should get back the same array
+    output = client.echo(input=input)
+    # Validate it and turn it back into an array
+    model = Base64NDArrayModel.model_validate(output)
+    retrieved = model.to_array()
+    # Check it survived the round trip
+    assert np.array_equal(retrieved, array, equal_nan=True)
