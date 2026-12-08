@@ -19,7 +19,7 @@ dependencies = [
   "numpy>=1.20",
   "jsonschema",
   "typing_extensions",
-  "anyio ~=4.0",
+  "anyio ~=4.14",
   "httpx2",
   "fastapi[all]~=0.135.0",
   "zeroconf >=0.28.0",
