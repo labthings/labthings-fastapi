@@ -23,7 +23,9 @@ from labthings_fastapi.testing import create_thing_without_server
 class MyThing(lt.Thing):
     quantity: int = lt.property(default=0)
     quantity2: int = lt.property(default=0)
-    selector: Literal["q1", "q2"] = lt.property(default="q1")
+    selector: Literal["q1", "q2", "non_labthings", "unobservable"] = lt.property(
+        default="q1"
+    )
 
     @computed_property
     def double(self) -> int:
@@ -40,12 +42,16 @@ class MyThing(lt.Thing):
             return self.quantity
         elif self.selector == "q2":
             return self.quantity2
+        elif self.selector == "unobservable":
+            return self.unobservable
+        elif self.selector == "non_labthings":
+            return self.non_labthings_property
         else:
             raise ValueError("invalid selector")
 
     @lt.property
-    def unobservable(self) -> str:
-        return "unobservable"
+    def unobservable(self) -> int:
+        return -1
 
     @property
     def non_labthings_property(self) -> int:
@@ -55,7 +61,7 @@ class MyThing(lt.Thing):
 
 class MyBrokenThing(MyThing):
     @computed_property
-    def broken(self) -> str:
+    def broken(self) -> int:
         return self.unobservable
 
 
@@ -238,6 +244,19 @@ def test_unobservable():
         recompute(thing, "broken")
 
 
+def test_flaky_unobservable():
+    """Check we can make a computed property that only errors sometimes."""
+    thing = create_thing_without_server(MyThing)
+    thing.selector = "q1"
+    recompute(thing, "selected")
+    thing.selector = "unobservable"
+    with pytest.raises(PropertyNotObservableError):
+        recompute(thing, "selected")
+    thing.selector = "non_labthings"
+    with pytest.raises(TypeError):
+        recompute(thing, "selected")
+
+
 @pytest.mark.parametrize(("name", "mult"), [("double", 2), ("quadruple", 4)])
 async def test_notifications_double(server, aclient, name, mult):
     """Check that we get a notification if a dependent property changes."""
@@ -402,6 +421,57 @@ async def test_computedproperty_watch_for_changes_lifecycle(server):
 
     # Those properties should be reset when the event loop stops
     assert len(prop._send_streams) == 0
+
+
+async def test_computedproperty_watch_for_changes_error_at_startup(server):
+    """Test the behaviour if there's an error at startup in a getter."""
+    thing = server.things["thing"]
+    assert isinstance(thing, MyThing)
+    prop = MyThing.selected
+    assert isinstance(prop, ComputedProperty)
+
+    # We select an unobservable property, so the watching coroutine will fail
+    # with an error on startup.
+    thing.selector = "unobservable"
+
+    # If we start the server/event loop, it gets recomputed and errors
+    with pytest.RaisesGroup(PropertyNotObservableError, flatten_subgroups=True):
+        async with async_test_client(server):
+            pass
+
+
+async def test_computedproperty_watch_for_changes_error_after_startup(server):
+    """Test a getter error that happens after startup."""
+    thing = server.things["thing"]
+    assert isinstance(thing, MyThing)
+    prop = MyThing.selected
+    assert isinstance(prop, ComputedProperty)
+
+    # We select an unobservable property, so the watching coroutine will fail
+    # with an error on startup.
+    thing.selector = "q1"
+
+    server_started = False
+    selector_set = False
+
+    # Because the error happens in an event loop task, it appears to come from
+    # the `async with` statement that starts the server.
+    with pytest.RaisesGroup(PropertyNotObservableError, flatten_subgroups=True):
+        async with async_test_client(server):
+            # The server should start OK
+            assert thing.selected == thing.quantity
+            server_started = True
+
+            # This will cause `selected` to be recomputed and fail
+            # NB events may currently only be published from non-event-loop threads
+            await anyio.to_thread.run_sync(
+                thing.properties["selector"].set, "unobservable"
+            )
+            selector_set = True
+
+    # We should reach the end of the with block, the error is raised when it finishes.
+    assert server_started
+    assert selector_set
 
 
 def test_recursion_noloop():
