@@ -247,7 +247,7 @@ async def test_notifications_double(server, aclient, name, mult):
     assert isinstance(prop, ComputedProperty)
 
     # This test uses `aclient` so the computed property should already have
-    # been initialised, meaning the cache should be active
+    # been initialised.
     assert thing.quantity == 0  # the default value
     assert getattr(thing, name) == 0
     assert thing.properties[name].get() == 0
@@ -292,8 +292,11 @@ async def test_notifications_publish(server, aclient):
     send, recv = anyio.create_memory_object_stream[Message](max_buffer_size=2)
     await server.message_broker.subscribe("thing", "double", send)
 
+    # Note: we do this 3 times to make sure the messages weren't somehow
+    # buffered in the stream from start-up: 3 is bigger than the buffer
+    # size.
     for i in range(3):
-        # Do a sneaky update
+        # Do a sneaky update (change the value of a Data Property without publishing)
         thing.__dict__["quantity"] = i + 19
         expected = 2 * (i + 19)
         # Note: accessing a computed property will recompute it, but won't
@@ -309,7 +312,7 @@ async def test_notifications_publish(server, aclient):
         assert message.affordance == "double"
         assert message.thing == "thing"
         assert message.message_type == "property"
-        assert message.payload == 2 * (i + 19)
+        assert message.payload == expected
 
 
 async def test_notifications_selected(server, aclient):
@@ -387,7 +390,8 @@ async def test_computedproperty_watch_for_changes_lifecycle(server):
     # _send_streams isn't set
     assert len(prop._send_streams) == 0
 
-    # We can use the properties, but there is no cache
+    # We can use the properties, but the recompute/notification mechanism
+    # isn't running (so `_send_streams` is empty).
     thing.quantity = 21
     assert thing.double == 42
     assert len(prop._send_streams) == 0

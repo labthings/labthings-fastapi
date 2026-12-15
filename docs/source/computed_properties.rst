@@ -3,7 +3,11 @@
 Computed Properties
 =========================
 
-Computed properties are a special class of functional properties that depend only on the value of other properties. LabThings automatically tracks which other properties they depend on. This means the computed property will be automatically recalculated whenever one of those properties changes. An important consequence of this is that computed properties are *observable*. That means it's possible to subscribe to notifications of when the computed property changes, for example using a websocket.
+Computed properties are a special class of functional properties that depend only on the value of other properties. LabThings automatically tracks which other properties they depend on. This means the computed property can be automatically recalculated whenever one of those properties changes. An important consequence of this is that computed properties are *observable*. That means it's possible to subscribe to notifications of when the computed property changes, for example using a websocket.
+
+.. note::
+
+    Computed properties are not cached: each time they are accessed or their dependencies update, the value is recomputed. Computed properties (as with any Python property) should have getters that are quick and simple, because they may be called quite often. Slow, CPU-intensive, or error-prone calculations should be done in an Action instead.
 
 In order for computed properties to work, some care is needed to write them such that they *only* depend on other properties of the Thing. All of the properties that a computed property depends on must be observable, which usually means they are either data properties or other computed properties.
 
