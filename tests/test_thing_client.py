@@ -60,6 +60,11 @@ class ThingToTest(lt.Thing):
         return self.int_prop
 
     @lt.action
+    def echo(self, msg: str = "Hello World!") -> str:
+        """Return the supplied string, or the default if not supplied."""
+        return msg
+
+    @lt.action
     def throw_value_error(self) -> None:
         """Throw a value error."""
         raise ValueError("This never works!")
@@ -161,21 +166,24 @@ def test_property_descriptor_errors(mocker):
                 "writeOnly": False,
                 "readOnly": False,
                 "type": "integer",
-                "forms": [],
+                "forms": [
+                    {"op": "readproperty", "href": "http://whatever/"},
+                    {"op": "writeproperty", "href": "http://whatever/"},
+                ],
             },
             "readonly": {
                 "title": "test",
                 "writeOnly": False,
                 "readOnly": True,
                 "type": "integer",
-                "forms": [],
+                "forms": [{"op": "readproperty", "href": "http://whatever/"}],
             },
             "writeonly": {
                 "title": "test",
                 "writeOnly": True,
                 "readOnly": False,
                 "type": "integer",
-                "forms": [],
+                "forms": [{"op": "writeproperty", "href": "http://whatever/"}],
             },
         },
         "actions": {},
@@ -245,12 +253,41 @@ def test_call_action_with_args_and_return(thing_client_and_thing):
     assert thing.int_prop == 6
 
 
-def test_call_action_wrong_arg(thing_client):
-    """Test calling an action with wrong argument."""
-    err = "Error when invoking action increment_by_input: 'value' - Field required"
+def test_call_action_with_optional_arg(thing_client, mocker):
+    """Check that the client behaves correctly with optional arguments."""
+    for msg in ["ping", "Pong"]:
+        # The supplied argument is echoed back
+        assert thing_client.echo(msg=msg) == msg
 
+    # The default value gets used if it's missing
+    # Note that we should not be sending any value, which we'll check
+    # by spying on `invoke_action` and `httpx2.Client.post`
+    invoke_spy = mocker.spy(thing_client, "invoke_action")
+    post_spy = mocker.spy(thing_client.client, "post")
+    assert thing_client.echo() == "Hello World!"
+    # An ellipsis is passed to `invoke_action` to signify a missing arg
+    invoke_spy.assert_called_once_with(path="echo", msg=...)
+    # This should result in no arguments being sent to the server
+    post_spy.assert_called_once_with(url="/api/v1/test_thing/echo", json={})
+
+
+def test_call_action_wrong_arg(mocker, thing_client):
+    """Test calling an action with wrong argument.
+
+    This should pick up a missing argument before sending anything to
+    the server - but if we force it to send bad input to the server, it should
+    relay the validation error.
+    """
+    # First, check that missing arguments raise a TypeError
+    mocker.spy(thing_client, "invoke_action")
+    err = "missing 1 required keyword-only argument: 'value'"
+    with pytest.raises(TypeError, match=err):
+        thing_client.increment_by_input()
+    assert thing_client.invoke_action.call_count == 0  # No request was made
+
+    err = "Error when invoking action increment_by_input: 'value' - Field required"
     with pytest.raises(FailedToInvokeActionError, match=err):
-        thing_client.increment_by_input(input=5)
+        thing_client.invoke_action("increment_by_input", input=5)
 
 
 def test_call_action_wrong_type(thing_client):
