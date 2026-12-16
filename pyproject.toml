@@ -1,14 +1,13 @@
 [project]
 name = "labthings-fastapi"
-version = "0.3.0"
+version = "0.4.0-dev0"
 authors = [
   { name="Richard Bowman", email="richard.bowman@cantab.net" },
 ]
 description = "An implementation of LabThings using FastAPI"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -20,7 +19,7 @@ dependencies = [
   "numpy>=1.20",
   "jsonschema",
   "typing_extensions",
-  "anyio ~=4.0",
+  "anyio ~=4.14",
   "httpx2",
   "fastapi[all]~=0.135.0",
   "zeroconf >=0.28.0",
@@ -39,14 +38,15 @@ dev = [
   "flake8-pyproject",
   "flake8-rst",
   "flake8-rst-docstrings",
+  "pip-audit",
   "pydoclint[flake8]",
   "sphinx-rtd-theme",
   "sphinx>=7.2",
   "sphinx-autoapi",
   "sphinx-toolbox",
+  "sphinxcontrib-mermaid",
   "sphobjinv",
   "myst-parser<5",
-  "tomli; python_version < '3.11'",
   "codespell",
 ]
 
@@ -68,14 +68,11 @@ artifacts = ["src/*.json", "src/*.jinja"]
 artifacts = ["src/*.json", "src/*.jinja"]
 
 [tool.pytest.ini_options]
-addopts = [
-    "--cov=src",
-    "--cov-report=lcov",
-    "--cov-report=json",
-]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "lifecycle: runs a real server in a subprocess and sends it signals (skipped by default, run with '-m lifecycle')",
 ]
+addopts = "-m 'not lifecycle'"
 filterwarnings = [
     # This deliberately doesn't filter by class, because doing so confuses
     # coverage - it results in labthings_fastapi being imported before
@@ -113,7 +110,9 @@ select = [
   "I",     # Sort imports
   "RUF022",# Sort __all__
   "S",     # flake8-bandit - notably, this disallows `assert`
+  "T",     # flake8-print - no print statements in production
   "TID",   # flake8-tidy-imports (prevents relative imports)
+  "W",     # whitespace checks
 ]
 ignore = [
     "D203",  # incompatible with D204
@@ -137,12 +136,17 @@ preview = true
     "DOC",    # Tests are not yet fully covered by docstrings
     "ANN",    # We don't require type hints in test code.
     "S101",   # S101 disallows assert. That's not appropriate for tests.
+    "T",      # Some tests use `print` to provide useful output on failure
 ]
 # Typing tests do have docstrings, but it's not helpful to insist on imperative
 # mood etc.
 "typing_tests/*" = ["D404", "D401"]
 # The docs config file is a python file, but doesn't conform to the usual rules.
 "docs/source/conf.py" = ["D", "DOC", "ANN"]
+# Print statements are OK in documentation and associated utilities
+"docs/*" = ["T"]
+# The CLI module should be allowed to use print
+"src/labthings_fastapi/server/cli.py" = ["T"]
 
 [tool.ruff.lint.pydocstyle]
 # This lets the D401 checker understand that decorated thing properties and thing

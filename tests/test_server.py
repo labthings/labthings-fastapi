@@ -5,11 +5,41 @@ be helpful to have some more bottom-up unit testing in this file.
 """
 
 import pytest
+from anyio.from_thread import BlockingPortal
 from starlette.routing import Route
 
 import labthings_fastapi as lt
 from labthings_fastapi.example_things import MyThing
 from labthings_fastapi.server.config_model import ThingServerConfig
+
+
+def test_swagger_ui_assets():
+    """Check that the docs use the pinned assets and respect the root path."""
+    server = lt.ThingServer.from_things({})
+    with server.test_client() as client:
+        response = client.get("/docs")
+        response.raise_for_status()
+
+        assets = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.15"
+        assert f'{assets}/swagger-ui-bundle.js"' in response.text
+        assert f'{assets}/swagger-ui.css"' in response.text
+        assert "url: '/openapi.json'" in response.text
+        assert "'/docs/oauth2-redirect'" in response.text
+        client.get("/docs/oauth2-redirect").raise_for_status()
+
+
+@pytest.mark.parametrize(
+    "url_attribute", ["openapi_url", "swagger_ui_oauth2_redirect_url"]
+)
+def test_swagger_ui_requires_urls(url_attribute):
+    """Raise ValueError if either URL required by Swagger UI is missing."""
+    server = lt.ThingServer.from_things({})
+    setattr(server.app, url_attribute, None)
+
+    with pytest.raises(
+        ValueError, match="Swagger UI requires OpenAPI and OAuth2 redirect URLs"
+    ):
+        server._add_swagger_ui()
 
 
 def test_server_from_config_non_thing_error():
@@ -232,3 +262,59 @@ def test_server_init():
     # Invalid configuration raises a TypeError, with upgrade message
     with pytest.raises(TypeError, match="from_things"):
         lt.ThingServer(config_dict["things"])
+
+
+@pytest.fixture
+def server_with_mock_thing(mocker):
+    """A ThingServer with a mocked Thing.
+
+    The server is set up with no things, then we add the thing
+    in manually.
+    """
+    dummy_thing = mocker.AsyncMock(spec=lt.Thing)
+    server = lt.ThingServer.from_things({})
+    server._things = {"thing": dummy_thing}
+    server._startup_order = ("thing",)
+    return server
+
+
+async def test_thingserver_lifespan(mocker, server_with_mock_thing):
+    """Check the lifespan function."""
+    server = server_with_mock_thing
+    thing = server._things["thing"]
+    async with server.lifespan(mocker.Mock()):
+        assert isinstance(server.blocking_portal, BlockingPortal)
+        assert thing.__aenter__.call_count == 1
+    assert thing.__aenter__.call_count == 1
+
+
+async def test_startup_order_mismatch(mocker, server_with_mock_thing):
+    """Check the lifespan function errors if _startup_order is wrong."""
+    server = server_with_mock_thing
+    server._startup_order = tuple[str]()
+    with pytest.RaisesGroup(RuntimeError):
+        async with server.lifespan(mocker.Mock()):
+            pass
+
+
+def test_server_serve_keyboardinterrupt(mocker):
+    """Check the server closes cleanly from the command line.
+
+    When run from the command line, `KeyboardInterrupt` is raised when the
+    server is shut down interactively with `Ctrl` + `C`.
+
+    This test checks the exception does not propagate.
+    """
+    server = lt.ThingServer.from_things({})
+    raised = False
+
+    def raise_keyboardinterrupt(*args):
+        nonlocal raised
+        raised = True
+        raise KeyboardInterrupt()
+
+    mocker.patch("uvicorn.Server.run", raise_keyboardinterrupt)
+
+    server.serve()
+
+    assert raised
