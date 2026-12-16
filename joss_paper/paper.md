@@ -116,7 +116,7 @@ Suggested evidence:
 - research workflows directly using the labthings-fastapi interface;
 - external users, downstream projects, or integrations;
 - publications or datasets produced using the v3 software.
-
+- Add in figures from Ben on Signal with photos of the farm and laptop screenshots
 JOSS requires evidence of realised research impact or credible and specific
 near-term significance, rather than purely aspirational statements.
 
