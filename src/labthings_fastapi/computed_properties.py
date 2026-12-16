@@ -243,9 +243,17 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                 for affordance in dependencies:
                     await broker.unsubscribe(obj.name, affordance, send)
                 dependencies.clear()
-                # The next line recomputes the value, subscribes to dependencies, and
-                # puts the new dependencies into the `dependencies` set.
-                value = await to_thread.run_sync(self._fget, obj_access_wrapper)
+                try:
+                    # The next line recomputes the value, subscribes to dependencies,
+                    # and puts the new dependencies into the `dependencies` set.
+                    value = await to_thread.run_sync(self._fget, obj_access_wrapper)
+                except Exception:
+                    obj.logger.error(
+                        f"Computed property '{obj.name}.{self.name}' failed to "
+                        "recompute. This property is no longer observable.",
+                        exc_info=True,
+                    )
+                    break  # TODO: consider propagating errors to websockets.
                 if message is initial_message:
                     # At this point, we've calculated our dependencies and started
                     # listening, so we signal that everything's started OK.

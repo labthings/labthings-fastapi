@@ -1,5 +1,7 @@
 """Test computed properties in isolation."""
 
+import argparse
+import logging
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -544,3 +546,30 @@ async def test_start_watching_computed_properties_error(mocker):
     tg = mocker.AsyncMock()
     with pytest.raises(TypeError):
         await start_watching_computed_properties(thing, tg)
+
+
+if __name__ == "__main__":
+    # Allow this test file to be run manually, so we can use the Things
+    # interactively in a real server. A command line flag sets whether we
+    # serve or listen on websockets
+    parser = argparse.ArgumentParser(description="Test out computed properties.")
+    parser.add_argument("action", choices=["serve", "observe"])
+    args = parser.parse_args()
+
+    if args.action == "serve":
+        logging.basicConfig(format="%(levelname)s:%(name)s:%(message)s", level="INFO")
+        thing_server = lt.ThingServer.from_things({"thing": MyThing})
+        thing_server.serve()
+    elif args.action == "observe":
+        client = lt.ThingClient.from_url("http://localhost:5000/thing/")
+        with client.client.websocket("http://localhost:5000/thing/ws") as ws:
+            ws.send_json(
+                {
+                    "messageType": "addPropertyObservation",
+                    "data": {"selected": True, "double": True, "quadruple": True},
+                }
+            )
+            while True:
+                print(ws.receive_json())
+    else:
+        raise ValueError(f"Action must be serve or observe, got '{args}'")
