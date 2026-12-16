@@ -30,6 +30,7 @@ from fastapi.encoders import jsonable_encoder
 
 from labthings_fastapi.exceptions import PropertyNotObservableError
 from labthings_fastapi.message_broker import Message, MessageBroker
+from labthings_fastapi.problem_details import ProblemDetails
 
 if TYPE_CHECKING:
     from labthings_fastapi.thing import Thing
@@ -105,6 +106,11 @@ async def relay_notifications_to_websocket(
                     "messageType": "propertyStatus",
                     "data": {item.affordance: jsonable_encoder(item.payload)},
                 }
+            elif item.message_type == "error":
+                if not isinstance(item.payload, Exception):
+                    LOGGER.error(f"Got an error message with a bad payload: {item}.")
+                pd = ProblemDetails.from_exception(item.payload)
+                msg = pd.model_dump(mode="json")
             else:
                 LOGGER.error(f"Could not relay '{item}' to websocket - bad type.")
             await websocket.send_json(msg)

@@ -486,6 +486,19 @@ class GlobalLockBusyError(TimeoutError):
     status_code = 409
 
 
+class ComputedPropertyGetterError(RuntimeError):
+    """A computed property getter has raised an exception.
+
+    This exception is raised when a computed property rasises an exception in its
+    getter. This should not normally happen - computed property getters should be
+    light and simple. Once the getter has failed, the property will no longer be
+    observable and an error will be propagated to any websocket observing it.
+
+    The exception raised by the computed property will normally be attached
+    to this error as the "cause".
+    """
+
+
 class MessageDroppedWarning(RuntimeWarning):
     """A message was dropped by the message broker.
 

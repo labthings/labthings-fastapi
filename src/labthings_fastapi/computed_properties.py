@@ -15,7 +15,10 @@ from anyio.abc import TaskGroup, TaskStatus
 from anyio.streams.memory import MemoryObjectSendStream
 from typing_extensions import Literal
 
-from labthings_fastapi.exceptions import PropertyNotObservableError
+from labthings_fastapi.exceptions import (
+    ComputedPropertyGetterError,
+    PropertyNotObservableError,
+)
 from labthings_fastapi.message_broker import Message
 from labthings_fastapi.properties import FunctionalProperty, Owner, Value
 
@@ -247,20 +250,30 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                     # The next line recomputes the value, subscribes to dependencies,
                     # and puts the new dependencies into the `dependencies` set.
                     value = await to_thread.run_sync(self._fget, obj_access_wrapper)
-                except Exception:
-                    obj.logger.error(
+                except Exception as e:
+                    self.observable = False  # Mark this property as non-observable
+                    err = ComputedPropertyGetterError(
                         f"Computed property '{obj.name}.{self.name}' failed to "
-                        "recompute. This property is no longer observable.",
-                        exc_info=True,
+                        f"recompute, raising a '{type(e).__name__}'.\n"
+                        "This property is no longer observable.\n"
+                        "The error raised by the getter will appear in the "
+                        "stack trace."
                     )
-                    break  # TODO: consider propagating errors to websockets.
-                if message is initial_message:
-                    # At this point, we've calculated our dependencies and started
-                    # listening, so we signal that everything's started OK.
-                    # We don't send an initial update, hence the `continue`.
-                    task_status.started()
-                    continue
-                await broker.publish(Message(obj.name, self.name, "property", value))
+                    obj.logger.error(str(err), exc_info=True)
+                    await broker.publish(Message(obj.name, self.name, "error", err))
+                    break
+                finally:
+                    if message is initial_message:
+                        # Signal that the task started. We must do this even on error,
+                        # or the task group that started it will fail.
+                        # The error will be logged, and attempts to observe it will
+                        # raise an error, but this function must terminate cleanly.
+                        task_status.started()
+                if message is not initial_message:
+                    # We don't send a notification when we first start up.
+                    await broker.publish(
+                        Message(obj.name, self.name, "property", value)
+                    )
         finally:
             self._send_streams.pop(obj, None)
 

@@ -17,7 +17,9 @@ from labthings_fastapi.computed_properties import (
     computed_property,
     start_watching_computed_properties,
 )
-from labthings_fastapi.exceptions import PropertyNotObservableError
+from labthings_fastapi.exceptions import (
+    PropertyNotObservableError,
+)
 from labthings_fastapi.message_broker import Message
 from labthings_fastapi.testing import create_thing_without_server
 
@@ -425,55 +427,160 @@ async def test_computedproperty_watch_for_changes_lifecycle(server):
     assert len(prop._send_streams) == 0
 
 
-async def test_computedproperty_watch_for_changes_error_at_startup(server):
+def observe_properties(ws, names):
+    """Observe a number of properties."""
+    ws.send_json(
+        {
+            "messageType": "addPropertyObservation",
+            "data": dict.fromkeys(names, True),
+        }
+    )
+
+
+UNOBSERVABLE_ERR = PropertyNotObservableError(
+    "thing.unobservable is not observable. "
+    "Only observable properties may be accessed from a computed property."
+)
+
+
+def check_getter_log_record(name, record, err):
+    """Check the log entry is as expected when `selected`'s getter fails."""
+    assert record.levelname == "ERROR"
+    assert record.name == "labthings_fastapi.things.thing"
+    msg = record.getMessage()
+    assert f"Computed property 'thing.{name}' failed to recompute" in msg
+    assert type(err).__name__ in msg
+    exc_text = record.exc_text
+    assert str(err) in exc_text
+    return True
+
+
+def check_getter_websocket_error(name, msg):
+    """Check the websocket error message is as expected when the getter fails."""
+    assert msg["status"] == 500
+    assert f"'thing.{name}' failed to recompute" in msg["detail"]
+    assert "This property is no longer observable." in msg["detail"]
+    return True
+
+
+def check_we_cannot_observe(ws, name, caplog):
+    """Check that a property can't be observed over a websocket."""
+    observe_properties(ws, [name])
+    msg = ws.receive_json()
+    assert msg["error"]["status"] == "403"
+    assert msg["error"]["detail"] == f"Property '{name}' is not observable."
+    # This should also appear in the log
+    msg = caplog.records[-1].getMessage()
+    assert "Got a bad websocket message" in msg, f"Bad message: {msg}"
+    assert f"'thing.{name}' is not observable" in msg, f"Bad message: {msg}"
+    return True
+
+
+def receive_property_updates(ws, expected_updates):
+    """Check for notifications of property updates, in any order.
+
+    This takes a dictionary of name: value and receives that number
+    of websocket messages. We'll check at the end that all of the
+    expected updates were received, but the order is deliberately
+    not checked.
+    """
+    updates = {}
+    for _ in range(len(expected_updates)):
+        # We should get one `propertyStatus` message per property
+        msg = ws.receive_json()
+        assert msg["messageType"] == "propertyStatus", f"{msg} didn't match."
+        updates.update(msg["data"])
+    assert updates == expected_updates
+    return True
+
+
+def test_computedproperty_websocket(server, caplog):
+    """Check we get the expected messages from computed properties."""
+    thing = server.things["thing"]
+    assert isinstance(thing, MyThing)
+    # If we start the server/event loop, it gets recomputed and errors
+    with caplog.at_level("ERROR"):
+        with server.test_client():
+            observe_properties(ws, ["selected", "double", "quadruple"])
+            # Set the quantity - we should get updates for both properties
+            thing.quantity = 4
+            assert receive_property_updates(
+                ws, {"quadruple": 16, "double": 8, "selected": 4}
+            )
+            thing.quantity = 5
+            assert receive_property_updates(
+                ws, {"quadruple": 20, "double": 10, "selected": 5}
+            )
+            thing.quantity2 = 1
+            thing.selector = "q2"
+            assert receive_property_updates(ws, {"selected": 1})
+            thing.quantity2 = 3
+            assert receive_property_updates(ws, {"selected": 3})
+    assert len(caplog.records) == 0
+
+
+def test_computedproperty_watch_for_changes_error_at_startup(server, caplog):
     """Test the behaviour if there's an error at startup in a getter."""
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
-    prop = MyThing.selected
-    assert isinstance(prop, ComputedProperty)
 
     # We select an unobservable property, so the watching coroutine will fail
     # with an error on startup.
     thing.selector = "unobservable"
 
     # If we start the server/event loop, it gets recomputed and errors
-    with pytest.RaisesGroup(PropertyNotObservableError, flatten_subgroups=True):
-        async with async_test_client(server):
-            pass
+    with caplog.at_level("ERROR"):
+        with server.test_client() as client:
+            # We should log an error on start-up when the getter fails.
+            assert len(caplog.records) == 1
+            assert check_getter_log_record(
+                "selected", caplog.records[0], UNOBSERVABLE_ERR
+            )
+
+            # Trying to observe the broken property should fail.
+            with client.websocket_connect("/thing/ws") as ws:
+                # It can't be observed after the error happened.
+                assert check_we_cannot_observe(ws, "selected", caplog)
+                assert len(caplog.records) == 2
+                # We can still observe another property.
+                observe_properties(ws, ["double"])
+                # Check that we get a message, showing the event loop is OK.
+                thing.quantity = 17
+                assert receive_property_updates(ws, {"double": 34})
 
 
-async def test_computedproperty_watch_for_changes_error_after_startup(server):
-    """Test a getter error that happens after startup."""
+def test_computedproperty_watch_for_changes_error_after_startup(server, caplog):
+    """Test the behaviour if there's an error after startup in a getter."""
     thing = server.things["thing"]
     assert isinstance(thing, MyThing)
-    prop = MyThing.selected
-    assert isinstance(prop, ComputedProperty)
+    assert thing.selector == "q1"
 
-    # We select an unobservable property, so the watching coroutine will fail
-    # with an error on startup.
-    thing.selector = "q1"
+    # The initial recomputation is fine, so everything starts up OK
+    with caplog.at_level("ERROR", "labthings_fastapi.things.thing"):
+        with server.test_client() as client:
+            # No errors yet
+            assert len(caplog.records) == 0
 
-    server_started = False
-    selector_set = False
+            # We should be OK to observe the property
+            with client.websocket_connect("/thing/ws") as ws:
+                observe_properties(ws, ["selected", "double"])
+                # Set the quantity - we should get updates for both properties
+                thing.quantity = 4
+                assert receive_property_updates(ws, {"double": 8, "selected": 4})
+                # Select an unobservable property - this causes an error
+                thing.selector = "unobservable"
+                assert check_getter_websocket_error("selected", ws.receive_json())
 
-    # Because the error happens in an event loop task, it appears to come from
-    # the `async with` statement that starts the server.
-    with pytest.RaisesGroup(PropertyNotObservableError, flatten_subgroups=True):
-        async with async_test_client(server):
-            # The server should start OK
-            assert thing.selected == thing.quantity
-            server_started = True
+                # We should log an error when the getter fails.
+                assert len(caplog.records) == 1
+                assert check_getter_log_record(
+                    "selected", caplog.records[0], UNOBSERVABLE_ERR
+                )
 
-            # This will cause `selected` to be recomputed and fail
-            # NB events may currently only be published from non-event-loop threads
-            await anyio.to_thread.run_sync(
-                thing.properties["selector"].set, "unobservable"
-            )
-            selector_set = True
-
-    # We should reach the end of the with block, the error is raised when it finishes.
-    assert server_started
-    assert selector_set
+                # other computed properties should not be broken
+                thing.quantity = 7
+                assert receive_property_updates(ws, {"double": 14})
+    assert len(caplog.records) == 1
 
 
 def test_recursion_noloop():
@@ -490,7 +597,7 @@ def test_recursion_noloop():
         _ = thing.a
 
 
-def test_recursion_in_server():
+def test_recursion_in_server(caplog):
     """Computed properties that form an infinite loop should crash the server.
 
     This isn't a problem that's unique to computed properties, so I don't think
@@ -498,9 +605,31 @@ def test_recursion_in_server():
     if it was just a plain `builtins.property` (see above test).
     """
     server = lt.ThingServer.from_things({"thing": RecursionBomb})
-    with pytest.RaisesGroup(RecursionError, flatten_subgroups=True):
-        with server.test_client():
-            pass
+
+    # If we start the server/event loop, the computed properties go wrong
+    with caplog.at_level("ERROR"):
+        with server.test_client() as client:
+            # We should log an error on start-up when the getter fails.
+            assert len(caplog.records) == 2
+            # The first property fails because of a recursion error.
+            # There's no designed-in guarantee that "a" will be first, but
+            # it almost certainly will be.
+            assert check_getter_log_record(
+                "a", caplog.records[0], RecursionError("recursion depth exceeded")
+            )
+            # The second property can't recurse, because the first one is no longer
+            # observable, so we get a different error.
+            assert check_getter_log_record(
+                "b", caplog.records[1], PropertyNotObservableError("thing.a")
+            )
+
+            # Trying to observe the broken property should fail.
+            with client.websocket_connect("/thing/ws") as ws:
+                # It can't be observed after the error happened.
+                assert check_we_cannot_observe(ws, "a", caplog)
+                assert len(caplog.records) == 3
+                assert check_we_cannot_observe(ws, "b", caplog)
+                assert len(caplog.records) == 4
 
 
 async def test_start_watching_computed_properties(mocker):
