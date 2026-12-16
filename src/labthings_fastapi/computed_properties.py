@@ -8,7 +8,7 @@ it whenever its dependencies change, allowing it to be observed.
 
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, cast
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from anyio import create_memory_object_stream, from_thread, to_thread
 from anyio.abc import TaskGroup, TaskStatus
@@ -144,8 +144,23 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
         self._send_streams = WeakKeyDictionary[
             "Thing", MemoryObjectSendStream[Message]
         ]()
+        self._unobservable_things = WeakSet[Owner]()
 
     observable: bool = True
+    """Computed properties may be observed.
+
+    To check a particular property, use `is_observable`.
+    """
+
+    def is_observable(self, obj: Owner) -> bool:
+        """Determine if this property is observable on a particular Thing.
+
+        :param obj: the host object (ignored).
+        :return: whether this property is observable on that object.
+        """
+        if obj in self._unobservable_things:
+            return False
+        return self.observable
 
     @property
     def is_computed(self) -> bool:
@@ -239,6 +254,18 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
             # Each time we update the value, we also check the dependencies in case
             # they change.
             async for message in recv:
+                if message.message_type == "error":
+                    # This indicates a dependency has broken and is no longer
+                    # observable. That means this property won't auto-update either.
+                    self._unobservable_things.add(obj)
+                    err = ComputedPropertyGetterError(
+                        f"Computed property '{obj.name}.{self.name}' is no longer "
+                        f"observable because of an error in its dependency "
+                        f"'{message.thing}.{message.affordance}'."
+                    )
+                    obj.logger.error(str(err), exc_info=True)
+                    await broker.publish(Message(obj.name, self.name, "error", err))
+                    break
                 # Unsubscribe from dependencies.
                 # We'll add dependencies back in as we access values. This will not
                 # cause us to miss updates, because we resubscribe **before** we access
@@ -251,13 +278,12 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                     # and puts the new dependencies into the `dependencies` set.
                     value = await to_thread.run_sync(self._fget, obj_access_wrapper)
                 except Exception as e:
-                    self.observable = False  # Mark this property as non-observable
+                    self._unobservable_things.add(obj)  # Mark as unobservable
                     err = ComputedPropertyGetterError(
-                        f"Computed property '{obj.name}.{self.name}' failed to "
-                        f"recompute, raising a '{type(e).__name__}'.\n"
-                        "This property is no longer observable.\n"
-                        "The error raised by the getter will appear in the "
-                        "stack trace."
+                        f"Computed property '{obj.name}.{self.name}' is no longer "
+                        f"observable because its getter raised '{type(e).__name__}'.\n"
+                        "The error raised by the getter will appear in a "
+                        "stack trace in the log."
                     )
                     obj.logger.error(str(err), exc_info=True)
                     await broker.publish(Message(obj.name, self.name, "error", err))
