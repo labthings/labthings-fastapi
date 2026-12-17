@@ -147,9 +147,7 @@ async def test_relay_messages_to_websocket(
     async with anyio.create_task_group() as tg:
         tg.start_soon(relay_notifications_to_websocket, ws, recv)
 
-        print("sending")
         await send.send(Message("thing", "affordance", msg_type, msg_payload))
-        print("sent")
         await send.aclose()
 
     if ws_msg is None:
