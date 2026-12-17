@@ -158,7 +158,7 @@ class ThingServerInterface:
 
     @property
     def message_broker(self) -> MessageBroker:
-        """The message broker associated with the current server."""
+        """The message broker, coordinating pub/sub messaging."""
         return self._get_server().message_broker
 
     @property
