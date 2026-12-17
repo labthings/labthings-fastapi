@@ -44,9 +44,9 @@ class PropertyNotObservableError(RuntimeError):
     """The property is not observable.
 
     This exception is raised when trying to observe a
-    property that is not observable. Currently, only data properties are
-    observable: functional properties (using a getter/setter) may not be
-    observed.
+    property that is not observable. Currently, only data properties and
+    computed properties are observable. Functional properties (using a
+    getter/setter) may not be observed.
     """
 
 
@@ -484,6 +484,19 @@ class GlobalLockBusyError(TimeoutError):
     """
 
     status_code = 409
+
+
+class ComputedPropertyGetterError(RuntimeError):
+    """A computed property getter has raised an exception.
+
+    This exception is raised when a computed property raises an exception in its
+    getter. This should not normally happen - computed property getters should be
+    light and simple. Once the getter has failed, the property will no longer be
+    observable and an error will be propagated to any websocket observing it.
+
+    The exception raised by the computed property will normally be attached
+    to this error as the "cause".
+    """
 
 
 class MessageDroppedWarning(RuntimeWarning):

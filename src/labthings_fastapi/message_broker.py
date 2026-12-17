@@ -31,13 +31,14 @@ class Message:
 
     :param thing: The name of the Thing generating the event.
     :param affordance: The name of the affordance generating the event.
-    :param message_type: The kind of affordance from which the event originates.
+    :param message_type: The kind of message this is. Usually, this will
+        correspond to the affordance from which the event originates.
     :param payload: Data specific to the event (e.g. property value, action status).
     """
 
     thing: str
     affordance: str
-    message_type: Literal["property", "action", "stream"]
+    message_type: Literal["property", "action", "stream", "error"]
     payload: Any
 
 

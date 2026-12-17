@@ -413,7 +413,19 @@ class BaseProperty(FieldTypedBaseDescriptor[Owner, Value], Generic[Owner, Value]
     If `observable` is `True` then a websocket connection can register to be notified
     when the property changes. By default this is `True` for data properties and
     `False` for functional properties.
+
+    When checking if a property may be observed, we should always use `is_observable()`
+    which may return a different value. This is used to stop clients observing
+    computed properties that have crashed, for example.
     """
+
+    def is_observable(self, obj: Owner) -> bool:
+        """Determine if this property is observable on a particular Thing.
+
+        :param obj: the host object (ignored).
+        :return: whether this property is observable on that object.
+        """
+        return self.observable
 
     @builtins.property
     def is_computed(self) -> bool:  # noqa: DOC201
@@ -1230,6 +1242,8 @@ class PropertyInfo(
     @builtins.property
     def is_observable(self) -> bool:  # noqa: DOC201
         """Whether the property may be observed."""
+        if self.owning_object:
+            return self.get_descriptor().is_observable(self.owning_object)
         return self.get_descriptor().observable
 
     @builtins.property

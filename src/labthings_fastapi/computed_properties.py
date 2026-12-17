@@ -8,14 +8,17 @@ it whenever its dependencies change, allowing it to be observed.
 
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, cast
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from anyio import create_memory_object_stream, from_thread, to_thread
 from anyio.abc import TaskGroup, TaskStatus
 from anyio.streams.memory import MemoryObjectSendStream
 from typing_extensions import Literal
 
-from labthings_fastapi.exceptions import PropertyNotObservableError
+from labthings_fastapi.exceptions import (
+    ComputedPropertyGetterError,
+    PropertyNotObservableError,
+)
 from labthings_fastapi.message_broker import Message
 from labthings_fastapi.properties import FunctionalProperty, Owner, Value
 
@@ -63,7 +66,7 @@ class AccessWrapper:
                 return getattr(self._obj, name)
             else:
                 raise PropertyNotObservableError(
-                    f"{self._obj.name}.{name} is not observable. "
+                    f"'{self._obj.name}.{name}' is not observable. "
                     "Only observable properties may be accessed from a "
                     "computed property."
                 )
@@ -141,8 +144,27 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
         self._send_streams = WeakKeyDictionary[
             "Thing", MemoryObjectSendStream[Message]
         ]()
+        self._unobservable_things = WeakSet[Owner]()
 
     observable: bool = True
+    """Computed properties may be observed.
+
+    To check a particular property, use `is_observable`.
+    """
+
+    def is_observable(self, obj: Owner) -> bool:
+        """Determine if this property is observable on a particular Thing.
+
+        Computed properties will mark themselves as not observable if an error
+        in the getter means that automatic recomputation fails - this stops
+        websocket clients from subscribing to updates that will never come.
+
+        :param obj: the host object.
+        :return: whether this property is observable on that object.
+        """
+        if obj in self._unobservable_things:
+            return False
+        return self.observable
 
     @property
     def is_computed(self) -> bool:
@@ -236,6 +258,15 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
             # Each time we update the value, we also check the dependencies in case
             # they change.
             async for message in recv:
+                # Note: `message` is only checked to see if this is the first
+                # iteration. Any type of message (`property` or `error`) should
+                # just trigger a recompute. If a dependency publishes an error
+                # message, it will also mark itself unobservable, which will
+                # show up as a `PropertyNotObservableError` in the getter.
+                # We therefore don't need to handle errors separately.
+                # `stream` or `action` messages shouldn't be received, but all
+                # that will happen is a recompute which is not a problem anyway.
+
                 # Unsubscribe from dependencies.
                 # We'll add dependencies back in as we access values. This will not
                 # cause us to miss updates, because we resubscribe **before** we access
@@ -243,16 +274,33 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
                 for affordance in dependencies:
                     await broker.unsubscribe(obj.name, affordance, send)
                 dependencies.clear()
-                # The next line recomputes the value, subscribes to dependencies, and
-                # puts the new dependencies into the `dependencies` set.
-                value = await to_thread.run_sync(self._fget, obj_access_wrapper)
-                if message is initial_message:
-                    # At this point, we've calculated our dependencies and started
-                    # listening, so we signal that everything's started OK.
-                    # We don't send an initial update, hence the `continue`.
-                    task_status.started()
-                    continue
-                await broker.publish(Message(obj.name, self.name, "property", value))
+                try:
+                    # The next line recomputes the value, subscribes to dependencies,
+                    # and puts the new dependencies into the `dependencies` set.
+                    value = await to_thread.run_sync(self._fget, obj_access_wrapper)
+                except Exception as e:
+                    self._unobservable_things.add(obj)  # Mark as unobservable
+                    err = ComputedPropertyGetterError(
+                        f"Computed property '{obj.name}.{self.name}' is no longer "
+                        f"observable because its getter raised '{type(e).__name__}'.\n"
+                        "The error raised by the getter will appear in a "
+                        "stack trace in the log."
+                    )
+                    obj.logger.error(str(err), exc_info=True)
+                    await broker.publish(Message(obj.name, self.name, "error", err))
+                    break
+                finally:
+                    if message is initial_message:
+                        # Signal that the task started. We must do this even on error,
+                        # or the task group that started it will fail.
+                        # The error will be logged, and attempts to observe it will
+                        # raise an error, but this function must terminate cleanly.
+                        task_status.started()
+                if message is not initial_message:
+                    # We don't send a notification when we first start up.
+                    await broker.publish(
+                        Message(obj.name, self.name, "property", value)
+                    )
         finally:
             self._send_streams.pop(obj, None)
 
