@@ -155,7 +155,11 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
     def is_observable(self, obj: Owner) -> bool:
         """Determine if this property is observable on a particular Thing.
 
-        :param obj: the host object (ignored).
+        Computed properties will mark themselves as not observable if an error
+        in the getter means that automatic recomputation fails - this stops
+        websocket clients from subscribing to updates that will never come.
+
+        :param obj: the host object.
         :return: whether this property is observable on that object.
         """
         if obj in self._unobservable_things:
