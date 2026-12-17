@@ -66,7 +66,7 @@ class AccessWrapper:
                 return getattr(self._obj, name)
             else:
                 raise PropertyNotObservableError(
-                    f"{self._obj.name}.{name} is not observable. "
+                    f"'{self._obj.name}.{name}' is not observable. "
                     "Only observable properties may be accessed from a "
                     "computed property."
                 )
@@ -254,18 +254,15 @@ class ComputedProperty(FunctionalProperty[Owner, Value], Generic[Owner, Value]):
             # Each time we update the value, we also check the dependencies in case
             # they change.
             async for message in recv:
-                if message.message_type == "error":
-                    # This indicates a dependency has broken and is no longer
-                    # observable. That means this property won't auto-update either.
-                    self._unobservable_things.add(obj)
-                    err = ComputedPropertyGetterError(
-                        f"Computed property '{obj.name}.{self.name}' is no longer "
-                        f"observable because of an error in its dependency "
-                        f"'{message.thing}.{message.affordance}'."
-                    )
-                    obj.logger.error(str(err), exc_info=True)
-                    await broker.publish(Message(obj.name, self.name, "error", err))
-                    break
+                # Note: `message` is only checked to see if this is the first
+                # iteration. Any type of message (`property` or `error`) should
+                # just trigger a recompute. If a dependency publishes an error
+                # message, it will also mark itself unobservable, which will
+                # show up as a `PropertyNotObservableError` in the getter.
+                # We therefore don't need to handle errors separately.
+                # `stream` or `action` messages shouldn't be received, but all
+                # that will happen is a recompute which is not a problem anyway.
+
                 # Unsubscribe from dependencies.
                 # We'll add dependencies back in as we access values. This will not
                 # cause us to miss updates, because we resubscribe **before** we access

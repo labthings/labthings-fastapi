@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -441,26 +442,23 @@ def observe_properties(ws, names):
     )
 
 
-UNOBSERVABLE_ERR = PropertyNotObservableError(
-    "thing.unobservable is not observable. "
-    "Only observable properties may be accessed from a computed property."
-)
-
-
 def check_getter_log_record(name, record, err):
     """Check the log entry is as expected when `selected`'s getter fails."""
     assert record.levelname == "ERROR"
     assert record.name == "labthings_fastapi.things.thing"
     msg = record.getMessage()
     assert f"Computed property 'thing.{name}' is no longer observable" in msg
-    if isinstance(err, Exception):
-        assert type(err).__name__ in msg
-        exc_text = record.exc_text
-        assert str(err) in exc_text
-    else:
-        # Errors due to dependencies just specify the dependency name, so we
-        # check for the string in the message.
-        assert err in msg
+    if isinstance(err, str):
+        # As useful shorthand, if we pass in a string, it's assumed to be the
+        # name of a property that triggered a PropertyNotObservableError.
+        err = PropertyNotObservableError(
+            f"'{err}' is not observable. "
+            "Only observable properties may be accessed from a "
+            "computed property."
+        )
+    assert type(err).__name__ in msg
+    exc_text = record.exc_text
+    assert str(err) in exc_text
     return True
 
 
@@ -538,9 +536,13 @@ def test_computedproperty_watch_for_changes_error_at_startup(server, caplog):
     with caplog.at_level("ERROR"):
         with server.test_client() as client:
             # We should log an error on start-up when the getter fails.
+            # There seems to be some sort of concurrency issue with caplog.
+            # If I don't have the short sleep below, I miss one of the records.
+            if len(caplog.records) < 2:
+                time.sleep(0.001)
             assert len(caplog.records) == 2
             assert check_getter_log_record(
-                "selected", caplog.records[0], UNOBSERVABLE_ERR
+                "selected", caplog.records[0], "thing.unobservable"
             )
             assert check_getter_log_record(
                 "double_selected", caplog.records[1], "thing.selected"
@@ -593,10 +595,10 @@ def test_computedproperty_watch_for_changes_error_after_startup(server, caplog):
                 # We should log an error when the getter fails.
                 assert len(caplog.records) == 2
                 assert check_getter_log_record(
-                    "selected", caplog.records[0], UNOBSERVABLE_ERR
+                    "selected", caplog.records[0], "thing.unobservable"
                 )
                 assert check_getter_log_record(
-                    "double_selected", caplog.records[1], "'thing.selected'"
+                    "double_selected", caplog.records[1], "thing.selected"
                 )
 
                 # other computed properties should not be broken
