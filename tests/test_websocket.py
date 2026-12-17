@@ -1,3 +1,4 @@
+import anyio
 import pytest
 
 import labthings_fastapi as lt
@@ -5,8 +6,13 @@ from labthings_fastapi.exceptions import (
     InvocationCancelledError,
     PropertyNotObservableError,
 )
+from labthings_fastapi.message_broker import Message
+from labthings_fastapi.problem_details import ProblemDetails
 from labthings_fastapi.testing import create_thing_without_server
-from labthings_fastapi.websockets import assert_property_is_observable
+from labthings_fastapi.websockets import (
+    assert_property_is_observable,
+    relay_notifications_to_websocket,
+)
 
 
 class ThingWithProperties(lt.Thing):
@@ -85,6 +91,77 @@ def ws(client):
 def thing():
     """Create a ThingWithProperties, not connected to a server."""
     return create_thing_without_server(ThingWithProperties)
+
+
+@pytest.mark.parametrize(
+    ("msg_type", "msg_payload", "ws_msg", "log_msg"),
+    [
+        (
+            "action",
+            "completed",
+            {
+                "messageType": "actionStatus",
+                "data": {"action name": "affordance", "status": "completed"},
+            },
+            None,
+        ),
+        (
+            "property",
+            100,
+            {
+                "messageType": "propertyStatus",
+                "data": {"affordance": 100},
+            },
+            None,
+        ),
+        (
+            "error",
+            Exception("An error occurred"),
+            ProblemDetails.from_exception(Exception("An error occurred")).model_dump(
+                mode="json"
+            ),
+            None,
+        ),
+        (
+            "error",
+            None,
+            None,
+            "Got an error message with a bad payload:",
+        ),
+        (
+            "stream",
+            None,
+            None,
+            "bad type.",
+        ),
+    ],
+)
+async def test_relay_messages_to_websocket(
+    mocker, caplog, msg_type, msg_payload, ws_msg, log_msg
+):
+    """Test that internal Message instances are correctly passed to the websocket."""
+    send, recv = anyio.create_memory_object_stream[Message]()
+    ws = mocker.AsyncMock()
+
+    caplog.set_level("ERROR")
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(relay_notifications_to_websocket, ws, recv)
+
+        print("sending")
+        await send.send(Message("thing", "affordance", msg_type, msg_payload))
+        print("sent")
+        await send.aclose()
+
+    if ws_msg is None:
+        assert ws.send_json.call_count == 0
+    else:
+        ws.send_json.assert_awaited_once_with(ws_msg)
+
+    if log_msg is None:
+        assert len(caplog.records) == 0
+    else:
+        assert len(caplog.records) == 1
+        assert log_msg in caplog.records[0].getMessage()
 
 
 @pytest.mark.parametrize(

@@ -109,10 +109,12 @@ async def relay_notifications_to_websocket(
             elif item.message_type == "error":
                 if not isinstance(item.payload, Exception):
                     LOGGER.error(f"Got an error message with a bad payload: {item}.")
+                    continue
                 pd = ProblemDetails.from_exception(item.payload)
                 msg = pd.model_dump(mode="json")
             else:
                 LOGGER.error(f"Could not relay '{item}' to websocket - bad type.")
+                continue
             await websocket.send_json(msg)
 
 
