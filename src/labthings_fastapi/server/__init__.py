@@ -12,17 +12,20 @@ import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from types import MappingProxyType
-from typing import Any, AsyncGenerator, Optional, TypeVar, overload
+from typing import Any, AsyncGenerator, Optional, Self, TypeVar, overload
 
 import uvicorn
 from anyio.from_thread import BlockingPortal
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.openapi.docs import (
+    get_swagger_ui_html,
+    get_swagger_ui_oauth2_redirect_html,
+)
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
-from typing_extensions import Self
 
 from labthings_fastapi.actions import ActionManager
 from labthings_fastapi.exceptions import GlobalLockBusyError
@@ -33,6 +36,7 @@ from labthings_fastapi.middleware.url_for import url_for_middleware
 
 # `_thing_servers` is used as a global from `ThingServer.__init__`
 from labthings_fastapi.outputs import blob
+from labthings_fastapi.server._catch_uvicorn_shutdown import ServerWithShutdownHandler
 from labthings_fastapi.server.config_model import (
     ThingsConfig,
     ThingServerConfig,
@@ -43,7 +47,7 @@ from labthings_fastapi.server.config_model import (
 from labthings_fastapi.thing import Thing
 from labthings_fastapi.thing_description._model import ThingDescription
 from labthings_fastapi.thing_server_interface import ThingServerInterface
-from labthings_fastapi.thing_slots import ThingSlot
+from labthings_fastapi.thing_slots import ThingSlot, _determine_startup_order
 from labthings_fastapi.utilities import class_attributes
 
 __all__ = ["ThingServer"]
@@ -105,9 +109,9 @@ class ThingServer:
 
         :param config: a `~lt.ThingServerConfig` object that configures the server,
             or something that may be converted to one.
-        :param debug: ff ``True``, set the log level for `~lt.Thing` instances to
+        :param debug: if ``True``, set the log level for `~lt.Thing` instances to
             DEBUG.
-        :param \**kwargs: ff keyword arguments are supplied, they will be passed
+        :param \**kwargs: if keyword arguments are supplied, they will be passed
             to the constructor of `~lt.ThingServerConfig`\ . This is not allowed
             if `config` is a `~lt.ThingServerConfig` object.
 
@@ -146,7 +150,12 @@ class ThingServer:
             self._config = ThingServerConfig(**kwargs)
         if self._config.settings_folder is None:
             self._config.settings_folder = "./settings"
-        self.app = FastAPI(lifespan=self.lifespan, separate_input_output_schemas=False)
+        # docs_url=None prevents the default docs page so labthings-fastapi
+        # can customise its own
+        self.app = FastAPI(
+            lifespan=self.lifespan, separate_input_output_schemas=False, docs_url=None
+        )
+        self._add_swagger_ui()
         self._set_cors_middleware()
         self._set_url_for_middleware()
         self._add_exception_handlers()
@@ -162,7 +171,40 @@ class ThingServer:
         # The function calls below create and set up the Things.
         self._things = self._create_things()
         self._connect_things()
+        self._startup_order = _determine_startup_order(self.things)
         self._attach_things_to_server()
+
+    def _add_swagger_ui(self) -> None:
+        """Replace FastAPI's default Swagger UI with a pinned version.
+
+        :raises ValueError: If the OpenAPI or OAuth2 redirect URL is missing.
+        """
+        # Swagger UI 5.33 introduced virtualization, so Ctrl+F misses endpoints
+        # that haven't been rendered. Pin 5.32.15 to keep browser Find working.
+        assets = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.15"
+        openapi_url = self.app.openapi_url
+        oauth2_redirect_url = self.app.swagger_ui_oauth2_redirect_url
+        if openapi_url is None or oauth2_redirect_url is None:
+            raise ValueError("Swagger UI requires OpenAPI and OAuth2 redirect URLs.")
+
+        async def swagger_ui_html(request: Request) -> HTMLResponse:
+            root_path = request.scope.get("root_path", "").rstrip("/")
+            # Recreate the docs page with the pinned JavaScript and CSS assets.
+            return get_swagger_ui_html(
+                openapi_url=root_path + openapi_url,
+                title=f"{self.app.title} - Swagger UI",
+                oauth2_redirect_url=root_path + oauth2_redirect_url,
+                swagger_js_url=f"{assets}/swagger-ui-bundle.js",
+                swagger_css_url=f"{assets}/swagger-ui.css",
+            )
+
+        async def swagger_ui_redirect(_request: Request) -> HTMLResponse:
+            return get_swagger_ui_oauth2_redirect_html()
+
+        self.app.add_route("/docs", swagger_ui_html, include_in_schema=False)
+        self.app.add_route(
+            oauth2_redirect_url, swagger_ui_redirect, include_in_schema=False
+        )
 
     @classmethod
     def from_things(
@@ -406,9 +448,7 @@ class ThingServer:
         """
         for thing_name, thing in self.things.items():
             config = self._config.thing_configs[thing_name].thing_slots
-            for attr_name, attr in class_attributes(thing):
-                if not isinstance(attr, ThingSlot):
-                    continue
+            for attr_name, attr in class_attributes(thing, ThingSlot):
                 target = config.get(attr_name, ...)
                 attr.connect(thing, self.things, target)
 
@@ -444,6 +484,8 @@ class ThingServer:
             ``__enter__`` on each Thing. The error is also saved to
             ``self.startup_failure`` for post mortem, as otherwise uvicorn will swallow
             it and replace it with SystemExit(3) and no traceback.
+        :raises RuntimeError: if the startup order doesn't match the Things that are
+            attached to the server. This should never happen.
         """
         async with BlockingPortal() as portal:
             # We create a blocking portal to allow threaded code to call async code
@@ -454,8 +496,13 @@ class ThingServer:
             # synchronous __enter__ and __exit__ methods if they exist, to initialise
             # and shut down the hardware. NB we must make sure the blocking portal
             # is present when this happens, in case we are dealing with threads.
+            if set(self.things.keys()) != set(self._startup_order):
+                raise RuntimeError(
+                    "`self._startup_order` does not match `self.things`."
+                )
             async with AsyncExitStack() as stack:
-                for thing in self.things.values():
+                for name in self._startup_order:
+                    thing = self.things[name]
                     try:
                         await stack.enter_async_context(thing)
                     except BaseException as e:
@@ -519,19 +566,35 @@ class ThingServer:
 
         return router
 
-    def serve(self, host: str = "localhost", port: int = 5000) -> None:
+    def serve(self, host: str = "localhost", port: int = 5000, **kwargs: Any) -> None:
         r"""Run the server in `uvicorn`\ .
 
-        This method will run the server from Python, using `uvicorn.run`\ .
+        This method will run the server from Python, using `uvicorn.Server.run`\ .
         This is the most convenient way to run a LabThings server from Python, and
         is identical to what happens when it is run from the command line.
+
+        Note that this function uses a subclass of `uvicorn.Server` in order to catch
+        shutdown events. This allows us to terminate active connections on the server
+        side, in order to shut down cleanly even if websockets or MJPEG streams are
+        active.
 
         :param host: The IP address or hostname on which to serve. By default, this
             is ``localhost`` which is only accessible from your computer. To serve
             over a network on all available IPv4 addresses, use ``"0.0.0.0"``.
         :param port: The port on which to serve. This defaults to 5000.
+        :param \**kwargs: Additional keyword arguments are handled as if passed
+            to `uvicorn.run`.
         """
-        uvicorn.run(self.app, host=host, port=port, ws="websockets-sansio")
+        config = uvicorn.Config(
+            self.app, host=host, port=port, ws="websockets-sansio", **kwargs
+        )
+        server = ServerWithShutdownHandler(config)
+        server.shutdown_callback = self.message_broker.close_streams
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            # KeyboardInterrupt is used to close the server, and shouldn't propagate
+            pass
 
     @contextmanager
     def test_client(self) -> Iterator[TestClient]:

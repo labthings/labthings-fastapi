@@ -226,7 +226,7 @@ def test_baseproperty_add_to_fastapi():
     class Example:
         prop = MyProperty()
         """A docstring with a title.
-        
+
         A docstring body.
         """
         prop._type = str | None
@@ -369,7 +369,7 @@ def test_propertyinfo(mocker):
             default_factory=lambda: pydantic.RootModel[int | None](root=None)
         )
         """A very verbosely defined optional integer.
-        
+
         This tests a model that's also a subscripted generic.
         """
 
@@ -543,6 +543,33 @@ def test_readonly_metadata():
         "ro_functional_property_with_setter",
     ]:
         assert td.properties[name].readOnly is True
+
+
+def test_observable_metadata():
+    """Check the observable flag propagates to the Thing Description."""
+
+    class Example(lt.Thing):
+        prop: int = lt.property(default=0)
+
+        @lt.property
+        def funcprop(self) -> int:
+            return 42
+
+        @lt.property
+        def observable_funcprop(self) -> int:
+            return 42
+
+        observable_funcprop.observable = True
+
+    example = create_thing_without_server(Example)
+
+    td = example.thing_description()
+    assert td.properties is not None  # This is mostly for type checking
+
+    # Data properties are observable by default, functional properties are not.
+    assert td.properties["prop"].observable is True
+    assert td.properties["funcprop"].observable is False
+    assert td.properties["observable_funcprop"].observable is True
 
 
 @dataclass
